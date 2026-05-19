@@ -1,0 +1,795 @@
+from __future__ import annotations
+
+from collections import deque
+from dataclasses import dataclass
+from pathlib import Path
+from random import Random
+import re
+
+
+GridPos = tuple[int, int]
+_DIRECTION_ORDER = ("N", "E", "S", "W")
+_DIRECTION_DELTAS = {
+    "N": (0, -1),
+    "E": (1, 0),
+    "S": (0, 1),
+    "W": (-1, 0),
+}
+_OPPOSITE_DIRECTIONS = {"N": "S", "E": "W", "S": "N", "W": "E"}
+
+
+@dataclass(frozen=True)
+class DifficultyConfig:
+    level_id: str
+    title: str
+    maze_width: int
+    maze_height: int
+    normal_enemy_count: int
+    elite_enemy_count: int
+    hearts: int
+    fog_enabled: bool = False
+
+
+@dataclass(frozen=True)
+class MazeCell:
+    x: int
+    y: int
+    walls: tuple[bool, bool, bool, bool]
+
+
+@dataclass(frozen=True)
+class MazeLayout:
+    width: int
+    height: int
+    cells: tuple[tuple[MazeCell, ...], ...]
+    start_pos: GridPos
+    chest_pos: GridPos
+    solution_path: tuple[GridPos, ...]
+
+    def cell_at(self, pos: GridPos) -> MazeCell:
+        x, y = pos
+        return self.cells[y][x]
+
+
+@dataclass(frozen=True)
+class EnemySpawn:
+    enemy_id: str
+    grid_pos: GridPos
+    enemy_kind: str
+    hit_points: int
+
+
+@dataclass(frozen=True)
+class PlayerClass:
+    class_id: str
+    title: str
+    summary: str
+    bonus_hearts: int = 0
+    shield_charges: int = 0
+    hint_charges: int = 0
+
+
+@dataclass(frozen=True)
+class IdiomEntry:
+    text: str
+    grade_label: str
+
+
+@dataclass(frozen=True)
+class QuestionPrompt:
+    question_id: str
+    question_type: str
+    prompt_text: str
+    choices: tuple[str, ...]
+    correct_answer: str
+    input_mode: str
+    hint_text: str = ""
+    metadata: dict[str, str | int] | None = None
+
+
+@dataclass(frozen=True)
+class RunState:
+    player_class_id: str
+    player_pos: GridPos
+    remaining_hearts: int
+    defeated_enemy_ids: tuple[str, ...] = ()
+    score: int = 0
+    correct_count: int = 0
+    wrong_count: int = 0
+    shields_remaining: int = 0
+    hints_remaining: int = 0
+    finish_reached: bool = False
+
+
+@dataclass(frozen=True)
+class MovementResult:
+    next_state: RunState
+    moved: bool
+    hit_wall: bool
+    encountered_enemy_id: str | None = None
+    reached_chest: bool = False
+
+
+@dataclass(frozen=True)
+class BattleResolution:
+    next_state: RunState
+    next_enemy: EnemySpawn | None
+    enemy_defeated: bool
+    player_damaged: bool
+    player_defeated: bool
+
+
+DIFFICULTIES = (
+    DifficultyConfig(
+        level_id="easy",
+        title="简单",
+        maze_width=8,
+        maze_height=6,
+        normal_enemy_count=3,
+        elite_enemy_count=0,
+        hearts=5,
+        fog_enabled=False,
+    ),
+    DifficultyConfig(
+        level_id="medium",
+        title="中等",
+        maze_width=12,
+        maze_height=9,
+        normal_enemy_count=5,
+        elite_enemy_count=0,
+        hearts=4,
+        fog_enabled=False,
+    ),
+    DifficultyConfig(
+        level_id="hard",
+        title="困难",
+        maze_width=16,
+        maze_height=12,
+        normal_enemy_count=7,
+        elite_enemy_count=1,
+        hearts=3,
+        fog_enabled=True,
+    ),
+)
+
+PLAYER_CLASSES = (
+    PlayerClass(
+        class_id="warrior",
+        title="小勇士",
+        summary="初始多 1 颗心。",
+        bonus_hearts=1,
+    ),
+    PlayerClass(
+        class_id="mage",
+        title="小魔法师",
+        summary="每局可免伤 1 次。",
+        shield_charges=1,
+    ),
+    PlayerClass(
+        class_id="ranger",
+        title="小猎手",
+        summary="每局可提示宝箱方向 1 次。",
+        hint_charges=1,
+    ),
+)
+
+DEFAULT_KEYBOARD_SEQUENCES = (
+    "asdf",
+    "jkl;",
+    "cat42",
+    "sun7",
+    "maze9",
+    "brave12",
+    "arrow321",
+    "pixelhero",
+    "forest88",
+    "magictrail",
+)
+
+_IDIOM_SOURCE = Path(__file__).resolve().parents[3] / "doc" / "小学成语.md"
+_IDIOM_LINE_RE = re.compile(r"^\d+\.(\S{4})[:：]")
+
+
+def all_player_classes() -> tuple[PlayerClass, ...]:
+    return PLAYER_CLASSES
+
+
+def all_difficulties() -> tuple[DifficultyConfig, ...]:
+    return DIFFICULTIES
+
+
+def difficulty_for(level_id: str) -> DifficultyConfig:
+    for difficulty in DIFFICULTIES:
+        if difficulty.level_id == level_id:
+            return difficulty
+    available = ", ".join(difficulty.level_id for difficulty in DIFFICULTIES)
+    raise ValueError(f"Unknown difficulty '{level_id}'. Available difficulties: {available}")
+
+
+def player_class_for(class_id: str) -> PlayerClass:
+    for player_class in PLAYER_CLASSES:
+        if player_class.class_id == class_id:
+            return player_class
+    available = ", ".join(player_class.class_id for player_class in PLAYER_CLASSES)
+    raise ValueError(f"Unknown player class '{class_id}'. Available classes: {available}")
+
+
+def initial_run_state(layout: MazeLayout, difficulty: DifficultyConfig, player_class: PlayerClass) -> RunState:
+    return RunState(
+        player_class_id=player_class.class_id,
+        player_pos=layout.start_pos,
+        remaining_hearts=difficulty.hearts + player_class.bonus_hearts,
+        shields_remaining=player_class.shield_charges,
+        hints_remaining=player_class.hint_charges,
+    )
+
+
+def build_maze(rng: Random, difficulty: DifficultyConfig) -> MazeLayout:
+    grid = [
+        [{direction: True for direction in _DIRECTION_ORDER} for _ in range(difficulty.maze_width)]
+        for _ in range(difficulty.maze_height)
+    ]
+    start_pos = (0, 0)
+    stack = [start_pos]
+    visited = {start_pos}
+
+    while stack:
+        x, y = stack[-1]
+        candidates: list[tuple[str, GridPos]] = []
+        for direction, (dx, dy) in _DIRECTION_DELTAS.items():
+            nx = x + dx
+            ny = y + dy
+            if 0 <= nx < difficulty.maze_width and 0 <= ny < difficulty.maze_height:
+                neighbor = (nx, ny)
+                if neighbor not in visited:
+                    candidates.append((direction, neighbor))
+
+        if not candidates:
+            stack.pop()
+            continue
+
+        direction, neighbor = rng.choice(candidates)
+        nx, ny = neighbor
+        grid[y][x][direction] = False
+        grid[ny][nx][_OPPOSITE_DIRECTIONS[direction]] = False
+        visited.add(neighbor)
+        stack.append(neighbor)
+
+    cells = tuple(
+        tuple(
+            MazeCell(
+                x=x,
+                y=y,
+                walls=tuple(grid[y][x][direction] for direction in _DIRECTION_ORDER),
+            )
+            for x in range(difficulty.maze_width)
+        )
+        for y in range(difficulty.maze_height)
+    )
+
+    provisional_layout = MazeLayout(
+        width=difficulty.maze_width,
+        height=difficulty.maze_height,
+        cells=cells,
+        start_pos=start_pos,
+        chest_pos=start_pos,
+        solution_path=(start_pos,),
+    )
+    chest_pos = find_farthest_cell(provisional_layout, start_pos)
+    solution_path = shortest_path(provisional_layout, start_pos, chest_pos)
+    return MazeLayout(
+        width=difficulty.maze_width,
+        height=difficulty.maze_height,
+        cells=cells,
+        start_pos=start_pos,
+        chest_pos=chest_pos,
+        solution_path=solution_path,
+    )
+
+
+def neighbors_for_cell(layout: MazeLayout, pos: GridPos) -> tuple[GridPos, ...]:
+    x, y = pos
+    cell = layout.cell_at(pos)
+    neighbors: list[GridPos] = []
+    for index, direction in enumerate(_DIRECTION_ORDER):
+        if cell.walls[index]:
+            continue
+        dx, dy = _DIRECTION_DELTAS[direction]
+        nx = x + dx
+        ny = y + dy
+        if 0 <= nx < layout.width and 0 <= ny < layout.height:
+            neighbors.append((nx, ny))
+    return tuple(neighbors)
+
+
+def find_farthest_cell(layout: MazeLayout, start_pos: GridPos) -> GridPos:
+    distances = _distance_map(layout, start_pos)
+    return max(distances, key=lambda pos: (distances[pos], pos[1], pos[0]))
+
+
+def shortest_path(layout: MazeLayout, start_pos: GridPos, end_pos: GridPos) -> tuple[GridPos, ...]:
+    queue: deque[GridPos] = deque([start_pos])
+    parents: dict[GridPos, GridPos | None] = {start_pos: None}
+
+    while queue:
+        current = queue.popleft()
+        if current == end_pos:
+            break
+        for neighbor in neighbors_for_cell(layout, current):
+            if neighbor in parents:
+                continue
+            parents[neighbor] = current
+            queue.append(neighbor)
+
+    if end_pos not in parents:
+        raise ValueError(f"No path from {start_pos} to {end_pos}")
+
+    path: list[GridPos] = []
+    current: GridPos | None = end_pos
+    while current is not None:
+        path.append(current)
+        current = parents[current]
+    path.reverse()
+    return tuple(path)
+
+
+def place_enemies(rng: Random, layout: MazeLayout, difficulty: DifficultyConfig) -> tuple[EnemySpawn, ...]:
+    if difficulty.normal_enemy_count < 1:
+        raise ValueError("At least one normal enemy is required so the main path cannot be skipped.")
+
+    distances = _distance_map(layout, layout.start_pos)
+    protected_cells = {
+        pos for pos, distance in distances.items() if distance <= 2 or pos in (layout.start_pos, layout.chest_pos)
+    }
+
+    solution_candidates = [
+        pos for pos in layout.solution_path[1:-1] if pos not in protected_cells
+    ]
+    if not solution_candidates:
+        raise ValueError("Maze does not contain a valid main-path enemy position.")
+
+    all_candidates = [
+        (x, y)
+        for y in range(layout.height)
+        for x in range(layout.width)
+        if (x, y) not in protected_cells
+    ]
+    total_enemy_count = difficulty.normal_enemy_count + difficulty.elite_enemy_count
+    if len(all_candidates) < total_enemy_count:
+        raise ValueError("Not enough open cells to place enemies for this difficulty.")
+
+    required_path_pos = rng.choice(solution_candidates)
+    used_positions = {required_path_pos}
+
+    elite_positions: list[GridPos] = []
+    if difficulty.elite_enemy_count:
+        elite_pool = [pos for pos in all_candidates if pos not in used_positions]
+        elite_pool.sort(key=lambda pos: (_manhattan_distance(pos, layout.chest_pos), pos[1], pos[0]))
+        elite_positions = elite_pool[: difficulty.elite_enemy_count]
+        used_positions.update(elite_positions)
+
+    remaining_pool = [pos for pos in all_candidates if pos not in used_positions]
+    additional_normal_count = difficulty.normal_enemy_count - 1
+    additional_normals = rng.sample(remaining_pool, additional_normal_count) if additional_normal_count else []
+
+    enemies: list[EnemySpawn] = []
+    normal_positions = [required_path_pos, *additional_normals]
+    for index, pos in enumerate(normal_positions, start=1):
+        enemies.append(
+            EnemySpawn(
+                enemy_id=f"enemy-{index}",
+                grid_pos=pos,
+                enemy_kind="ghost" if _is_dead_end(layout, pos) else "slime",
+                hit_points=1,
+            )
+        )
+
+    offset = len(enemies)
+    for elite_index, pos in enumerate(elite_positions, start=1):
+        enemies.append(
+            EnemySpawn(
+                enemy_id=f"enemy-{offset + elite_index}",
+                grid_pos=pos,
+                enemy_kind="guardian",
+                hit_points=2,
+            )
+        )
+    return tuple(enemies)
+
+
+def active_enemies(enemies: tuple[EnemySpawn, ...], state: RunState) -> tuple[EnemySpawn, ...]:
+    defeated = set(state.defeated_enemy_ids)
+    return tuple(enemy for enemy in enemies if enemy.enemy_id not in defeated)
+
+
+def attempt_move(
+    layout: MazeLayout,
+    state: RunState,
+    direction: str,
+    enemies: tuple[EnemySpawn, ...],
+) -> MovementResult:
+    if direction not in _DIRECTION_DELTAS:
+        raise ValueError(f"Unsupported direction '{direction}'")
+
+    x, y = state.player_pos
+    cell = layout.cell_at(state.player_pos)
+    direction_index = _DIRECTION_ORDER.index(direction)
+    if cell.walls[direction_index]:
+        return MovementResult(next_state=state, moved=False, hit_wall=True)
+
+    dx, dy = _DIRECTION_DELTAS[direction]
+    next_pos = (x + dx, y + dy)
+    next_state = RunState(
+        player_class_id=state.player_class_id,
+        player_pos=next_pos,
+        remaining_hearts=state.remaining_hearts,
+        defeated_enemy_ids=state.defeated_enemy_ids,
+        score=state.score,
+        correct_count=state.correct_count,
+        wrong_count=state.wrong_count,
+        shields_remaining=state.shields_remaining,
+        hints_remaining=state.hints_remaining,
+        finish_reached=state.finish_reached,
+    )
+
+    encountered_enemy_id = None
+    defeated = set(state.defeated_enemy_ids)
+    for enemy in enemies:
+        if enemy.enemy_id in defeated:
+            continue
+        if enemy.grid_pos == next_pos:
+            encountered_enemy_id = enemy.enemy_id
+            break
+
+    return MovementResult(
+        next_state=next_state,
+        moved=True,
+        hit_wall=False,
+        encountered_enemy_id=encountered_enemy_id,
+        reached_chest=next_pos == layout.chest_pos,
+    )
+
+
+def load_idiom_entries(source_path: Path | None = None) -> tuple[IdiomEntry, ...]:
+    idiom_path = _IDIOM_SOURCE if source_path is None else source_path
+    grade_label = "Unknown"
+    entries: list[IdiomEntry] = []
+    for raw_line in idiom_path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        if line.startswith("小学生成语大全："):
+            grade_label = line.split("：", 1)[1]
+            continue
+        match = _IDIOM_LINE_RE.match(line)
+        if not match:
+            continue
+        idiom = match.group(1)
+        entries.append(IdiomEntry(text=idiom, grade_label=grade_label))
+    return tuple(entries)
+
+
+def build_arithmetic_question(rng: Random, difficulty: DifficultyConfig) -> QuestionPrompt:
+    if difficulty.level_id == "easy":
+        if rng.random() < 0.5:
+            left = rng.randint(1, 10)
+            right = rng.randint(1, 10)
+            prompt_text = f"请计算：{left} + {right}"
+            answer = left + right
+        else:
+            left = rng.randint(4, 20)
+            right = rng.randint(1, left - 1)
+            prompt_text = f"请计算：{left} - {right}"
+            answer = left - right
+    elif difficulty.level_id == "medium":
+        mode = rng.choice(("add", "sub", "mul"))
+        if mode == "add":
+            left = rng.randint(10, 60)
+            right = rng.randint(10, 40)
+            prompt_text = f"请计算：{left} + {right}"
+            answer = left + right
+        elif mode == "sub":
+            left = rng.randint(30, 99)
+            right = rng.randint(10, left - 1)
+            prompt_text = f"请计算：{left} - {right}"
+            answer = left - right
+        else:
+            left = rng.randint(2, 9)
+            right = rng.randint(2, 9)
+            prompt_text = f"请计算：{left} x {right}"
+            answer = left * right
+    else:
+        mode = rng.choice(("mul-add", "add-sub"))
+        if mode == "mul-add":
+            left = rng.randint(2, 8)
+            right = rng.randint(2, 8)
+            bonus = rng.randint(3, 15)
+            prompt_text = f"请计算：({left} x {right}) + {bonus}"
+            answer = left * right + bonus
+        else:
+            left = rng.randint(30, 80)
+            middle = rng.randint(10, 30)
+            right = rng.randint(5, 20)
+            prompt_text = f"请计算：({left} + {middle}) - {right}"
+            answer = left + middle - right
+
+    choices = tuple(str(choice) for choice in _numeric_choices(rng, answer))
+    return QuestionPrompt(
+        question_id=f"arithmetic-{difficulty.level_id}-{answer}",
+        question_type="arithmetic",
+        prompt_text=prompt_text,
+        choices=choices,
+        correct_answer=str(answer),
+        input_mode="choice",
+        hint_text="方向键选择答案，回车确认。",
+    )
+
+
+def build_idiom_question(
+    rng: Random,
+    difficulty: DifficultyConfig,
+    idiom_entries: tuple[IdiomEntry, ...] | None = None,
+) -> QuestionPrompt:
+    entries = load_idiom_entries() if idiom_entries is None else idiom_entries
+    if not entries:
+        raise ValueError("Idiom question generation requires at least one idiom entry.")
+
+    entry = rng.choice(entries)
+    missing_index = rng.randrange(4)
+    correct_char = entry.text[missing_index]
+    masked = entry.text[:missing_index] + "□" + entry.text[missing_index + 1 :]
+    distractors = {correct_char}
+    shuffled_entries = list(entries)
+    rng.shuffle(shuffled_entries)
+    for other_entry in shuffled_entries:
+        if len(other_entry.text) != 4:
+            continue
+        distractors.add(other_entry.text[missing_index])
+        if len(distractors) == 4:
+            break
+    fallback_chars = "山水花云月风海雷日春"
+    for char in fallback_chars:
+        distractors.add(char)
+        if len(distractors) == 4:
+            break
+
+    wrong_choices = [char for char in distractors if char != correct_char]
+    rng.shuffle(wrong_choices)
+    choices = wrong_choices[:3] + [correct_char]
+    rng.shuffle(choices)
+    return QuestionPrompt(
+        question_id=f"idiom-{entry.text}-{missing_index}",
+        question_type="idiom",
+        prompt_text=f"请补全成语：{masked}",
+        choices=tuple(choices),
+        correct_answer=correct_char,
+        input_mode="choice",
+        hint_text="请选择正确的缺失汉字。",
+        metadata={"idiom": entry.text, "grade": entry.grade_label},
+    )
+
+
+def build_keyboard_question(
+    rng: Random,
+    difficulty: DifficultyConfig,
+    keyboard_sequences: tuple[str, ...] | None = None,
+) -> QuestionPrompt:
+    sequences = DEFAULT_KEYBOARD_SEQUENCES if keyboard_sequences is None else keyboard_sequences
+    min_len, max_len = _keyboard_length_range(difficulty)
+    candidates = [sequence for sequence in sequences if min_len <= len(sequence) <= max_len]
+    if not candidates:
+        generated = "".join(rng.choice("abcdefghijklmnopqrstuvwxyz0123456789") for _ in range(min_len))
+    else:
+        generated = rng.choice(candidates)
+    return QuestionPrompt(
+        question_id=f"keyboard-{difficulty.level_id}-{generated}",
+        question_type="keyboard",
+        prompt_text=f"请准确输入：{generated}",
+        choices=(),
+        correct_answer=generated,
+        input_mode="text",
+        hint_text="完整输入后按回车提交。",
+    )
+
+
+def choose_question(
+    rng: Random,
+    difficulty: DifficultyConfig,
+    history: tuple[str, ...] = (),
+    idiom_entries: tuple[IdiomEntry, ...] | None = None,
+    keyboard_sequences: tuple[str, ...] | None = None,
+) -> QuestionPrompt:
+    builders = {
+        "arithmetic": lambda: build_arithmetic_question(rng, difficulty),
+        "idiom": lambda: build_idiom_question(rng, difficulty, idiom_entries),
+        "keyboard": lambda: build_keyboard_question(rng, difficulty, keyboard_sequences),
+    }
+    available_types = list(builders)
+    if len(history) >= 2 and history[-1] == history[-2] and history[-1] in available_types:
+        available_types.remove(history[-1])
+    question_type = rng.choice(available_types)
+    return builders[question_type]()
+
+
+def judge_answer(question: QuestionPrompt, player_answer: str) -> bool:
+    answer = player_answer.strip()
+    if question.input_mode == "choice" and answer.isdigit():
+        index = int(answer) - 1
+        if 0 <= index < len(question.choices):
+            answer = question.choices[index]
+    return answer == question.correct_answer
+
+
+def apply_battle_result(state: RunState, enemy: EnemySpawn, was_correct: bool) -> BattleResolution:
+    if was_correct:
+        next_enemy_hp = enemy.hit_points - 1
+        next_enemy = None
+        enemy_defeated = False
+        defeated_enemy_ids = state.defeated_enemy_ids
+        score_gain = 5
+        if next_enemy_hp <= 0:
+            enemy_defeated = True
+            defeated_enemy_ids = (*state.defeated_enemy_ids, enemy.enemy_id)
+            score_gain += 20 if enemy.enemy_kind == "guardian" else 10
+        else:
+            next_enemy = EnemySpawn(
+                enemy_id=enemy.enemy_id,
+                grid_pos=enemy.grid_pos,
+                enemy_kind=enemy.enemy_kind,
+                hit_points=next_enemy_hp,
+            )
+        next_state = RunState(
+            player_class_id=state.player_class_id,
+            player_pos=state.player_pos,
+            remaining_hearts=state.remaining_hearts,
+            defeated_enemy_ids=defeated_enemy_ids,
+            score=state.score + score_gain,
+            correct_count=state.correct_count + 1,
+            wrong_count=state.wrong_count,
+            shields_remaining=state.shields_remaining,
+            hints_remaining=state.hints_remaining,
+            finish_reached=state.finish_reached,
+        )
+        return BattleResolution(
+            next_state=next_state,
+            next_enemy=next_enemy,
+            enemy_defeated=enemy_defeated,
+            player_damaged=False,
+            player_defeated=False,
+        )
+
+    shields_remaining = state.shields_remaining
+    remaining_hearts = state.remaining_hearts
+    player_damaged = False
+    if shields_remaining > 0:
+        shields_remaining -= 1
+    else:
+        remaining_hearts -= 1
+        player_damaged = True
+
+    next_state = RunState(
+        player_class_id=state.player_class_id,
+        player_pos=state.player_pos,
+        remaining_hearts=remaining_hearts,
+        defeated_enemy_ids=state.defeated_enemy_ids,
+        score=state.score,
+        correct_count=state.correct_count,
+        wrong_count=state.wrong_count + 1,
+        shields_remaining=shields_remaining,
+        hints_remaining=state.hints_remaining,
+        finish_reached=state.finish_reached,
+    )
+    return BattleResolution(
+        next_state=next_state,
+        next_enemy=enemy,
+        enemy_defeated=False,
+        player_damaged=player_damaged,
+        player_defeated=remaining_hearts <= 0,
+    )
+
+
+def mark_finished(state: RunState) -> RunState:
+    return RunState(
+        player_class_id=state.player_class_id,
+        player_pos=state.player_pos,
+        remaining_hearts=state.remaining_hearts,
+        defeated_enemy_ids=state.defeated_enemy_ids,
+        score=state.score,
+        correct_count=state.correct_count,
+        wrong_count=state.wrong_count,
+        shields_remaining=state.shields_remaining,
+        hints_remaining=state.hints_remaining,
+        finish_reached=True,
+    )
+
+
+def accuracy_percent(correct_count: int, wrong_count: int) -> int:
+    total = correct_count + wrong_count
+    if total == 0:
+        return 0
+    return round((correct_count / total) * 100)
+
+
+def compute_star_rating(state: RunState) -> int:
+    if not state.finish_reached:
+        return 0
+    accuracy = accuracy_percent(state.correct_count, state.wrong_count)
+    if accuracy >= 85 and state.remaining_hearts >= 2:
+        return 3
+    if accuracy >= 70:
+        return 2
+    return 1
+
+
+def use_chest_hint(state: RunState, layout: MazeLayout) -> tuple[RunState, str]:
+    if state.hints_remaining <= 0:
+        return state, "没有剩余提示次数了。"
+    next_state = RunState(
+        player_class_id=state.player_class_id,
+        player_pos=state.player_pos,
+        remaining_hearts=state.remaining_hearts,
+        defeated_enemy_ids=state.defeated_enemy_ids,
+        score=state.score,
+        correct_count=state.correct_count,
+        wrong_count=state.wrong_count,
+        shields_remaining=state.shields_remaining,
+        hints_remaining=state.hints_remaining - 1,
+        finish_reached=state.finish_reached,
+    )
+    return next_state, f"宝箱方向：{direction_to_chest(state.player_pos, layout.chest_pos)}。"
+
+
+def direction_to_chest(player_pos: GridPos, chest_pos: GridPos) -> str:
+    x_delta = chest_pos[0] - player_pos[0]
+    y_delta = chest_pos[1] - player_pos[1]
+    vertical = "南边" if y_delta > 0 else "北边" if y_delta < 0 else ""
+    horizontal = "东边" if x_delta > 0 else "西边" if x_delta < 0 else ""
+    if vertical and horizontal:
+        return f"{vertical}{horizontal}"
+    if vertical:
+        return vertical
+    if horizontal:
+        return horizontal
+    return "就在当前位置"
+
+
+def _distance_map(layout: MazeLayout, start_pos: GridPos) -> dict[GridPos, int]:
+    distances = {start_pos: 0}
+    queue: deque[GridPos] = deque([start_pos])
+
+    while queue:
+        current = queue.popleft()
+        current_distance = distances[current]
+        for neighbor in neighbors_for_cell(layout, current):
+            if neighbor in distances:
+                continue
+            distances[neighbor] = current_distance + 1
+            queue.append(neighbor)
+    return distances
+
+
+def _manhattan_distance(a: GridPos, b: GridPos) -> int:
+    return abs(a[0] - b[0]) + abs(a[1] - b[1])
+
+
+def _is_dead_end(layout: MazeLayout, pos: GridPos) -> bool:
+    return len(neighbors_for_cell(layout, pos)) <= 1
+
+
+def _numeric_choices(rng: Random, answer: int) -> tuple[int, ...]:
+    choices = {answer}
+    while len(choices) < 4:
+        offset = rng.randint(-9, 9)
+        candidate = max(0, answer + offset)
+        choices.add(candidate)
+    options = list(choices)
+    rng.shuffle(options)
+    return tuple(options[:4])
+
+
+def _keyboard_length_range(difficulty: DifficultyConfig) -> tuple[int, int]:
+    if difficulty.level_id == "easy":
+        return (3, 5)
+    if difficulty.level_id == "medium":
+        return (6, 8)
+    return (9, 12)
