@@ -44,6 +44,13 @@ class FadeEffect:
     ttl: float = _FADE_DURATION
 
 
+@dataclass
+class GridSparkle:
+    grid_pos: tuple[int, int]
+    ttl: float
+    color: tuple[int, int, int]
+
+
 class MazeBattleQuestScene(Scene):
     def __init__(self) -> None:
         self.phase = "role-select"
@@ -61,7 +68,10 @@ class MazeBattleQuestScene(Scene):
         self.feedback_kind = "info"
         self.bump_timer = 0.0
         self.animation_time = 0.0
+        self.player_hit_timer = 0.0
+        self.enemy_hit_timer = 0.0
         self.fade_effects: list[FadeEffect] = []
+        self.grid_sparkles: list[GridSparkle] = []
         self.result_menu_index = 0
         self._scaled_sprite_cache: dict[tuple[str, int], pygame.Surface] = {}
         self.idiom_entries: tuple[IdiomEntry, ...] = (
@@ -98,9 +108,14 @@ class MazeBattleQuestScene(Scene):
     def update(self, dt: float, runtime: Runtime) -> SceneTransition | None:
         self.animation_time += dt
         self.bump_timer = max(0.0, self.bump_timer - dt)
+        self.player_hit_timer = max(0.0, self.player_hit_timer - dt)
+        self.enemy_hit_timer = max(0.0, self.enemy_hit_timer - dt)
         for effect in self.fade_effects:
             effect.ttl -= dt
         self.fade_effects = [effect for effect in self.fade_effects if effect.ttl > 0]
+        for sparkle in self.grid_sparkles:
+            sparkle.ttl -= dt
+        self.grid_sparkles = [sparkle for sparkle in self.grid_sparkles if sparkle.ttl > 0]
         return None
 
     def render(self, surface: pygame.Surface, runtime: Runtime) -> None:
@@ -268,6 +283,9 @@ class MazeBattleQuestScene(Scene):
         self.battle_choice_index = 0
         self.battle_text = ""
         self.fade_effects.clear()
+        self.grid_sparkles.clear()
+        self.player_hit_timer = 0.0
+        self.enemy_hit_timer = 0.0
         self.result_menu_index = 0
         self.phase = "maze"
         self.feedback_text = "方向键移动探索。战斗答题不限时。"
@@ -308,9 +326,12 @@ class MazeBattleQuestScene(Scene):
 
         if resolution.next_enemy is None:
             self.fade_effects.append(FadeEffect(grid_pos=enemy.grid_pos, enemy_kind=enemy.enemy_kind))
+            self._spawn_grid_sparkles(enemy.grid_pos, (255, 221, 122))
             self.enemies_by_id.pop(enemy.enemy_id, None)
         else:
             self.enemies_by_id[enemy.enemy_id] = resolution.next_enemy
+            if was_correct:
+                self.enemy_hit_timer = 0.24
 
         if resolution.player_defeated:
             self.phase = "result"
@@ -337,9 +358,11 @@ class MazeBattleQuestScene(Scene):
         elif resolution.player_damaged:
             self.feedback_text = "回答错误，失去 1 颗心。"
             self.feedback_kind = "error"
+            self.player_hit_timer = 0.24
         else:
             self.feedback_text = "魔法护盾生效，这次没有掉血。"
             self.feedback_kind = "info"
+            self.player_hit_timer = 0.16
         self._prepare_next_question(runtime)
 
     @property
@@ -445,8 +468,8 @@ class MazeBattleQuestScene(Scene):
         for y, row in enumerate(self.layout.cells):
             for x, cell in enumerate(row):
                 cell_rect = pygame.Rect(origin_x + x * cell_size, origin_y + y * cell_size, cell_size, cell_size)
-                floor_color = (248, 250, 255) if (x + y) % 2 == 0 else (239, 244, 252)
-                pygame.draw.rect(surface, floor_color, cell_rect)
+                floor_sprite = "tile_floor_a" if (x + y) % 2 == 0 else "tile_floor_b"
+                self._draw_asset_rect(surface, runtime, floor_sprite, cell_rect)
                 if (x, y) == self.layout.chest_pos:
                     chest_rect = cell_rect.inflate(-cell_size // 6, -cell_size // 6)
                     self._draw_shadow(surface, chest_rect, alpha=70)
@@ -457,14 +480,19 @@ class MazeBattleQuestScene(Scene):
                 for index, direction in enumerate(("N", "E", "S", "W")):
                     if not cell.walls[index]:
                         continue
+                    wall_thickness = max(6, cell_size // 6)
                     if direction == "N":
-                        pygame.draw.line(surface, palette.text, cell_rect.topleft, cell_rect.topright, 3)
+                        wall_rect = pygame.Rect(cell_rect.left, cell_rect.top - wall_thickness // 2, cell_rect.width, wall_thickness)
+                        self._draw_asset_rect(surface, runtime, "wall_tile", wall_rect)
                     elif direction == "E":
-                        pygame.draw.line(surface, palette.text, cell_rect.topright, cell_rect.bottomright, 3)
+                        wall_rect = pygame.Rect(cell_rect.right - wall_thickness // 2, cell_rect.top, wall_thickness, cell_rect.height)
+                        self._draw_asset_rect(surface, runtime, "wall_tile", wall_rect)
                     elif direction == "S":
-                        pygame.draw.line(surface, palette.text, cell_rect.bottomleft, cell_rect.bottomright, 3)
+                        wall_rect = pygame.Rect(cell_rect.left, cell_rect.bottom - wall_thickness // 2, cell_rect.width, wall_thickness)
+                        self._draw_asset_rect(surface, runtime, "wall_tile", wall_rect)
                     else:
-                        pygame.draw.line(surface, palette.text, cell_rect.topleft, cell_rect.bottomleft, 3)
+                        wall_rect = pygame.Rect(cell_rect.left - wall_thickness // 2, cell_rect.top, wall_thickness, cell_rect.height)
+                        self._draw_asset_rect(surface, runtime, "wall_tile", wall_rect)
 
         for effect in self.fade_effects:
             cell_rect = pygame.Rect(
@@ -475,6 +503,9 @@ class MazeBattleQuestScene(Scene):
             )
             alpha = int(255 * (effect.ttl / _FADE_DURATION))
             self._draw_enemy(surface, runtime, cell_rect, effect.enemy_kind, alpha)
+
+        for sparkle in self.grid_sparkles:
+            self._draw_grid_sparkle(surface, sparkle, origin_x, origin_y, cell_size)
 
         player_rect = pygame.Rect(
             origin_x + self.run_state.player_pos[0] * cell_size,
@@ -520,6 +551,8 @@ class MazeBattleQuestScene(Scene):
         pygame.draw.ellipse(surface, palette.accent_soft, glow_rect)
         enemy_rect = pygame.Rect(card_rect.left + 520, card_rect.top + 36, 120, 120)
         self._draw_enemy(surface, runtime, enemy_rect, enemy.enemy_kind, 255)
+        if self.enemy_hit_timer > 0:
+            self._draw_battle_flash(surface, enemy_rect, (255, 239, 180, 110))
 
         self._draw_wrapped_text(
             surface,
@@ -566,6 +599,12 @@ class MazeBattleQuestScene(Scene):
         title = title_font.render("成功找到宝箱" if success else "冒险结束", True, palette.text)
         surface.blit(title, title.get_rect(center=(card_rect.centerx, card_rect.top + 52)))
 
+        chest_rect = pygame.Rect(card_rect.centerx - 56, card_rect.top + 76, 112, 112)
+        self._draw_shadow(surface, chest_rect, alpha=90)
+        self._draw_sprite(surface, runtime, "chest_open" if success else "chest", chest_rect)
+        if success:
+            self._draw_result_sparkles(surface, chest_rect)
+
         accuracy = accuracy_percent(self.run_state.correct_count, self.run_state.wrong_count)
         stars = compute_star_rating(self.run_state)
         lines = (
@@ -606,7 +645,15 @@ class MazeBattleQuestScene(Scene):
         bob_offset = int(2 * (1 if highlight else 0.5) * math.sin(self.animation_time * 6.0))
         avatar = cell_rect.inflate(-cell_rect.width // 6, -cell_rect.height // 6).move(0, bob_offset)
         self._draw_shadow(surface, avatar, alpha=80)
-        self._draw_sprite(surface, runtime, self._player_sprite_name(self._player_class.class_id), avatar)
+        self._draw_sprite(
+            surface,
+            runtime,
+            self._player_sprite_name(
+                self._player_class.class_id,
+                variant="hit" if self.player_hit_timer > 0 else self._walk_variant(),
+            ),
+            avatar,
+        )
         if highlight:
             pygame.draw.rect(surface, (224, 107, 107), avatar, width=2, border_radius=10)
 
@@ -621,7 +668,8 @@ class MazeBattleQuestScene(Scene):
         bob_offset = int(2 * math.sin(self.animation_time * 5.0 + cell_rect.x * 0.01 + cell_rect.y * 0.01))
         sprite_rect = cell_rect.inflate(-cell_rect.width // 6, -cell_rect.height // 6).move(0, bob_offset)
         self._draw_shadow(surface, sprite_rect, alpha=max(30, alpha // 3))
-        self._draw_sprite(surface, runtime, self._enemy_sprite_name(enemy_kind), sprite_rect, alpha=alpha)
+        variant = "hit" if self.enemy_hit_timer > 0 and self.phase == "battle" else self._walk_variant()
+        self._draw_sprite(surface, runtime, self._enemy_sprite_name(enemy_kind, variant=variant), sprite_rect, alpha=alpha)
 
     def _draw_wrapped_text(
         self,
@@ -676,6 +724,46 @@ class MazeBattleQuestScene(Scene):
         pygame.draw.ellipse(shadow, (34, 41, 56, alpha), shadow.get_rect())
         surface.blit(shadow, (rect.left, rect.bottom - shadow.get_height() // 2))
 
+    def _draw_grid_sparkle(
+        self,
+        surface: pygame.Surface,
+        sparkle: GridSparkle,
+        origin_x: int,
+        origin_y: int,
+        cell_size: int,
+    ) -> None:
+        progress = sparkle.ttl / 0.45
+        center_x = origin_x + sparkle.grid_pos[0] * cell_size + cell_size // 2
+        center_y = origin_y + sparkle.grid_pos[1] * cell_size + cell_size // 2
+        offsets = [(-8, -10), (10, -6), (-4, 8), (8, 10)]
+        for index, (offset_x, offset_y) in enumerate(offsets):
+            radius = max(2, int(4 * progress))
+            x = center_x + offset_x + int(math.sin(self.animation_time * 6.0 + index) * 2)
+            y = center_y + offset_y - int((1.0 - progress) * 10)
+            pygame.draw.circle(surface, sparkle.color, (x, y), radius)
+
+    def _draw_battle_flash(
+        self,
+        surface: pygame.Surface,
+        rect: pygame.Rect,
+        color: tuple[int, int, int, int],
+    ) -> None:
+        flash = pygame.Surface((rect.width + 24, rect.height + 24), pygame.SRCALPHA)
+        pygame.draw.ellipse(flash, color, flash.get_rect())
+        surface.blit(flash, (rect.left - 12, rect.top - 12))
+
+    def _draw_result_sparkles(self, surface: pygame.Surface, chest_rect: pygame.Rect) -> None:
+        sparkle_color = (255, 226, 120)
+        centers = (
+            (chest_rect.centerx - 38, chest_rect.top + 16),
+            (chest_rect.centerx + 44, chest_rect.top + 12),
+            (chest_rect.centerx - 10, chest_rect.top - 10),
+            (chest_rect.centerx + 8, chest_rect.bottom - 4),
+        )
+        for index, center in enumerate(centers):
+            radius = 3 + int((1 + math.sin(self.animation_time * 5.0 + index)) * 1.5)
+            pygame.draw.circle(surface, sparkle_color, center, radius)
+
     def _draw_sprite(
         self,
         surface: pygame.Surface,
@@ -694,6 +782,24 @@ class MazeBattleQuestScene(Scene):
             sprite_surface.set_alpha(alpha)
         sprite_rect = sprite_surface.get_rect(center=rect.center)
         surface.blit(sprite_surface, sprite_rect)
+
+    def _draw_asset_rect(
+        self,
+        surface: pygame.Surface,
+        runtime: Runtime,
+        sprite_name: str,
+        rect: pygame.Rect,
+        *,
+        alpha: int = 255,
+    ) -> None:
+        asset = self._rect_scaled_sprite(runtime, sprite_name, rect.size)
+        if asset is None:
+            pygame.draw.rect(surface, (175, 186, 204), rect)
+            return
+        drawn = asset.copy()
+        if alpha != 255:
+            drawn.set_alpha(alpha)
+        surface.blit(drawn, rect)
 
     def _scaled_sprite(
         self,
@@ -719,18 +825,49 @@ class MazeBattleQuestScene(Scene):
         self._scaled_sprite_cache[cache_key] = scaled
         return scaled
 
-    def _player_sprite_name(self, class_id: str) -> str:
+    def _rect_scaled_sprite(
+        self,
+        runtime: Runtime,
+        sprite_name: str,
+        size: tuple[int, int],
+    ) -> pygame.Surface | None:
+        cache_key = (sprite_name, size[0] * 10000 + size[1])
+        if cache_key in self._scaled_sprite_cache:
+            return self._scaled_sprite_cache[cache_key]
+        sprite_path = _ASSET_DIR / f"{sprite_name}.png"
+        try:
+            base = runtime.assets.image(sprite_path)
+        except (FileNotFoundError, pygame.error):
+            return None
+        scaled = pygame.transform.scale(base, size)
+        self._scaled_sprite_cache[cache_key] = scaled
+        return scaled
+
+    def _player_sprite_name(self, class_id: str, *, variant: str = "idle") -> str:
         mapping = {
             "warrior": "player_warrior",
             "mage": "player_mage",
             "ranger": "player_ranger",
         }
-        return mapping[class_id]
+        base = mapping[class_id]
+        if variant == "idle":
+            return base
+        return f"{base}_{variant}"
 
-    def _enemy_sprite_name(self, enemy_kind: str) -> str:
+    def _enemy_sprite_name(self, enemy_kind: str, *, variant: str = "idle") -> str:
         mapping = {
             "slime": "enemy_slime",
             "ghost": "enemy_ghost",
             "guardian": "enemy_guardian",
         }
-        return mapping.get(enemy_kind, "enemy_slime")
+        base = mapping.get(enemy_kind, "enemy_slime")
+        if variant == "idle":
+            return base
+        return f"{base}_{variant}"
+
+    def _walk_variant(self) -> str:
+        return "step" if int(self.animation_time * 5.0) % 2 else "idle"
+
+    def _spawn_grid_sparkles(self, grid_pos: tuple[int, int], color: tuple[int, int, int]) -> None:
+        for ttl in (0.45, 0.38, 0.32, 0.27):
+            self.grid_sparkles.append(GridSparkle(grid_pos=grid_pos, ttl=ttl, color=color))
