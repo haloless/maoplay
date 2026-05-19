@@ -76,6 +76,27 @@ class IdiomEntry:
 
 
 @dataclass(frozen=True)
+class EnglishEntry:
+    prompt_en: str
+    answer_zh: str
+    distractors_zh: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class KnowledgeEntry:
+    prompt_text: str
+    correct_answer: str
+    distractors: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class RadicalEntry:
+    prompt_text: str
+    correct_answer: str
+    distractors: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class QuestionPrompt:
     question_id: str
     question_type: str
@@ -185,6 +206,33 @@ DEFAULT_KEYBOARD_SEQUENCES = (
     "forest88",
     "magictrail",
 )
+
+DEFAULT_ENGLISH_ENTRIES = (
+    EnglishEntry(prompt_en="apple", answer_zh="苹果", distractors_zh=("香蕉", "橙子", "西瓜")),
+    EnglishEntry(prompt_en="dog", answer_zh="小狗", distractors_zh=("小猫", "小鸟", "小鱼")),
+    EnglishEntry(prompt_en="sun", answer_zh="太阳", distractors_zh=("月亮", "星星", "白云")),
+    EnglishEntry(prompt_en="book", answer_zh="书", distractors_zh=("铅笔", "尺子", "书包")),
+    EnglishEntry(prompt_en="water", answer_zh="水", distractors_zh=("牛奶", "果汁", "面包")),
+)
+
+DEFAULT_KNOWLEDGE_ENTRIES = (
+    KnowledgeEntry(prompt_text="一年有几个季节？", correct_answer="4", distractors=("2", "3", "5")),
+    KnowledgeEntry(prompt_text="彩虹常见有几种颜色？", correct_answer="7", distractors=("5", "6", "8")),
+    KnowledgeEntry(prompt_text="白天在天空中最常见的星体是什么？", correct_answer="太阳", distractors=("月亮", "火星", "北极星")),
+    KnowledgeEntry(prompt_text="青蛙小时候生活在水里的名字是什么？", correct_answer="蝌蚪", distractors=("小鱼", "蚂蚁", "蜻蜓")),
+    KnowledgeEntry(prompt_text="中国国旗上大星星旁边有几颗小星星？", correct_answer="4", distractors=("3", "5", "6")),
+)
+
+DEFAULT_RADICAL_ENTRIES = (
+    RadicalEntry(prompt_text="哪个偏旁和“河”相同？", correct_answer="氵", distractors=("扌", "亻", "木")),
+    RadicalEntry(prompt_text="哪个偏旁和“打”相同？", correct_answer="扌", distractors=("氵", "口", "女")),
+    RadicalEntry(prompt_text="哪个偏旁和“你”相同？", correct_answer="亻", distractors=("讠", "木", "虫")),
+    RadicalEntry(prompt_text="哪个偏旁和“树”相同？", correct_answer="木", distractors=("氵", "火", "纟")),
+    RadicalEntry(prompt_text="哪个偏旁和“说”相同？", correct_answer="讠", distractors=("扌", "心", "山")),
+)
+
+_ARROW_LABELS = ("上", "右", "下", "左")
+_ARROW_TO_GLYPH = {"上": "↑", "右": "→", "下": "↓", "左": "←"}
 
 _IDIOM_SOURCE = Path(__file__).resolve().parents[3] / "doc" / "小学成语.md"
 _IDIOM_LINE_RE = re.compile(r"^\d+\.(\S{4})[:：]")
@@ -592,17 +640,139 @@ def build_keyboard_question(
     )
 
 
+def build_english_question(
+    rng: Random,
+    difficulty: DifficultyConfig,
+    english_entries: tuple[EnglishEntry, ...] | None = None,
+) -> QuestionPrompt:
+    entries = DEFAULT_ENGLISH_ENTRIES if english_entries is None else english_entries
+    if not entries:
+        raise ValueError("English question generation requires at least one entry.")
+
+    entry = rng.choice(entries)
+    distractors = list(dict.fromkeys(entry.distractors_zh))
+    rng.shuffle(distractors)
+    choices = distractors[:3] + [entry.answer_zh]
+    rng.shuffle(choices)
+    return QuestionPrompt(
+        question_id=f"english-{entry.prompt_en}",
+        question_type="english",
+        prompt_text=f"英文单词“{entry.prompt_en}”对应哪个中文？",
+        choices=tuple(choices),
+        correct_answer=entry.answer_zh,
+        input_mode="choice",
+        hint_text="请选择正确的中文意思。",
+    )
+
+
+def build_knowledge_question(
+    rng: Random,
+    difficulty: DifficultyConfig,
+    knowledge_entries: tuple[KnowledgeEntry, ...] | None = None,
+) -> QuestionPrompt:
+    entries = DEFAULT_KNOWLEDGE_ENTRIES if knowledge_entries is None else knowledge_entries
+    if not entries:
+        raise ValueError("Knowledge question generation requires at least one entry.")
+
+    entry = rng.choice(entries)
+    choices = list(dict.fromkeys((*entry.distractors, entry.correct_answer)))
+    if len(choices) < 4:
+        raise ValueError("Knowledge question generation requires three unique distractors.")
+    rng.shuffle(choices)
+    return QuestionPrompt(
+        question_id=f"knowledge-{hash(entry.prompt_text)}",
+        question_type="knowledge",
+        prompt_text=entry.prompt_text,
+        choices=tuple(choices[:4]),
+        correct_answer=entry.correct_answer,
+        input_mode="choice",
+        hint_text="请选择你认为正确的答案。",
+    )
+
+
+def build_direction_question(rng: Random, difficulty: DifficultyConfig) -> QuestionPrompt:
+    sequence_length = 2 if difficulty.level_id == "easy" else 3 if difficulty.level_id == "medium" else 4
+    steps = [rng.choice(_ARROW_LABELS) for _ in range(sequence_length)]
+    correct_answer = steps[-1]
+    display = " ".join(_ARROW_TO_GLYPH[step] for step in steps[:-1])
+    choices = list(_ARROW_LABELS)
+    rng.shuffle(choices)
+    return QuestionPrompt(
+        question_id=f"direction-{'-'.join(steps)}",
+        question_type="direction",
+        prompt_text=f"观察方向序列：{display}，下一步应该选哪一个方向？",
+        choices=tuple(choices),
+        correct_answer=correct_answer,
+        input_mode="choice",
+        hint_text="根据前面的方向规律选择下一步。",
+    )
+
+
+def build_memory_question(rng: Random, difficulty: DifficultyConfig) -> QuestionPrompt:
+    sequence_length = 3 if difficulty.level_id == "easy" else 4 if difficulty.level_id == "medium" else 5
+    symbols = "123456789ABCDEF"
+    target = "".join(rng.choice(symbols) for _ in range(sequence_length))
+    choices = {target}
+    while len(choices) < 4:
+        candidate = "".join(rng.choice(symbols) for _ in range(sequence_length))
+        choices.add(candidate)
+    choice_list = list(choices)
+    rng.shuffle(choice_list)
+    return QuestionPrompt(
+        question_id=f"memory-{target}",
+        question_type="memory",
+        prompt_text=f"请记住这个序列：{target}。下面哪一项完全相同？",
+        choices=tuple(choice_list),
+        correct_answer=target,
+        input_mode="choice",
+        hint_text="仔细比较每个字符的顺序。",
+    )
+
+
+def build_radical_question(
+    rng: Random,
+    difficulty: DifficultyConfig,
+    radical_entries: tuple[RadicalEntry, ...] | None = None,
+) -> QuestionPrompt:
+    entries = DEFAULT_RADICAL_ENTRIES if radical_entries is None else radical_entries
+    if not entries:
+        raise ValueError("Radical question generation requires at least one entry.")
+
+    entry = rng.choice(entries)
+    choices = list(dict.fromkeys((*entry.distractors, entry.correct_answer)))
+    if len(choices) < 4:
+        raise ValueError("Radical question generation requires three unique distractors.")
+    rng.shuffle(choices)
+    return QuestionPrompt(
+        question_id=f"radical-{hash(entry.prompt_text)}",
+        question_type="radical",
+        prompt_text=entry.prompt_text,
+        choices=tuple(choices[:4]),
+        correct_answer=entry.correct_answer,
+        input_mode="choice",
+        hint_text="请选择正确的偏旁部首。",
+    )
+
+
 def choose_question(
     rng: Random,
     difficulty: DifficultyConfig,
     history: tuple[str, ...] = (),
     idiom_entries: tuple[IdiomEntry, ...] | None = None,
     keyboard_sequences: tuple[str, ...] | None = None,
+    english_entries: tuple[EnglishEntry, ...] | None = None,
+    knowledge_entries: tuple[KnowledgeEntry, ...] | None = None,
+    radical_entries: tuple[RadicalEntry, ...] | None = None,
 ) -> QuestionPrompt:
     builders = {
         "arithmetic": lambda: build_arithmetic_question(rng, difficulty),
         "idiom": lambda: build_idiom_question(rng, difficulty, idiom_entries),
         "keyboard": lambda: build_keyboard_question(rng, difficulty, keyboard_sequences),
+        "english": lambda: build_english_question(rng, difficulty, english_entries),
+        "knowledge": lambda: build_knowledge_question(rng, difficulty, knowledge_entries),
+        "direction": lambda: build_direction_question(rng, difficulty),
+        "memory": lambda: build_memory_question(rng, difficulty),
+        "radical": lambda: build_radical_question(rng, difficulty, radical_entries),
     }
     available_types = list(builders)
     if len(history) >= 2 and history[-1] == history[-2] and history[-1] in available_types:
@@ -613,6 +783,8 @@ def choose_question(
 
 def judge_answer(question: QuestionPrompt, player_answer: str) -> bool:
     answer = player_answer.strip()
+    if answer == question.correct_answer:
+        return True
     if question.input_mode == "choice" and answer.isdigit():
         index = int(answer) - 1
         if 0 <= index < len(question.choices):

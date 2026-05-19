@@ -623,11 +623,12 @@ class MazeBattleQuestScene(Scene):
         color: tuple[int, int, int],
         rect: pygame.Rect,
     ) -> None:
-        words = text.split()
+        words = text.split() if " " in text else list(text)
         lines: list[str] = []
         current = ""
         for word in words:
-            trial = f"{current} {word}".strip()
+            separator = " " if " " in text else ""
+            trial = f"{current}{separator}{word}".strip()
             if font.size(trial)[0] <= rect.width:
                 current = trial
             else:

@@ -2,15 +2,23 @@ import random
 import unittest
 
 from maogame.games.maze_battle_quest.logic import (
+    EnglishEntry,
     IdiomEntry,
+    KnowledgeEntry,
+    RadicalEntry,
     all_difficulties,
     all_player_classes,
     apply_battle_result,
     attempt_move,
     build_maze,
+    build_direction_question,
+    build_english_question,
     build_keyboard_question,
+    build_knowledge_question,
     build_idiom_question,
     build_arithmetic_question,
+    build_memory_question,
+    build_radical_question,
     choose_question,
     compute_star_rating,
     find_farthest_cell,
@@ -154,6 +162,52 @@ class MazeBattleQuestLogicTests(unittest.TestCase):
             self.assertIn(question.correct_answer, question.choices)
             self.assertEqual(len(set(question.choices)), 4)
 
+    def test_english_and_knowledge_questions_judge_correctly(self) -> None:
+        difficulty = all_difficulties()[0]
+        english = build_english_question(
+            random.Random(3),
+            difficulty,
+            (
+                EnglishEntry(prompt_en="apple", answer_zh="苹果", distractors_zh=("香蕉", "梨", "桃子")),
+            ),
+        )
+        knowledge = build_knowledge_question(
+            random.Random(4),
+            difficulty,
+            (
+                KnowledgeEntry(prompt_text="一年有几个季节？", correct_answer="4", distractors=("2", "3", "5")),
+            ),
+        )
+
+        self.assertEqual(english.question_type, "english")
+        self.assertIn(english.correct_answer, english.choices)
+        self.assertTrue(judge_answer(english, english.correct_answer))
+        self.assertEqual(knowledge.question_type, "knowledge")
+        self.assertIn(knowledge.correct_answer, knowledge.choices)
+        self.assertTrue(judge_answer(knowledge, knowledge.correct_answer))
+
+    def test_extra_question_types_judge_correctly(self) -> None:
+        difficulty = all_difficulties()[1]
+        direction = build_direction_question(random.Random(9), difficulty)
+        memory = build_memory_question(random.Random(10), difficulty)
+        radical = build_radical_question(
+            random.Random(11),
+            difficulty,
+            (
+                RadicalEntry(prompt_text="哪个偏旁和“河”相同？", correct_answer="氵", distractors=("扌", "亻", "木")),
+            ),
+        )
+
+        self.assertEqual(direction.question_type, "direction")
+        self.assertIn(direction.correct_answer, direction.choices)
+        self.assertTrue(judge_answer(direction, direction.correct_answer))
+        self.assertEqual(memory.question_type, "memory")
+        self.assertIn(memory.correct_answer, memory.choices)
+        self.assertTrue(judge_answer(memory, memory.correct_answer))
+        self.assertEqual(radical.question_type, "radical")
+        self.assertIn(radical.correct_answer, radical.choices)
+        self.assertTrue(judge_answer(radical, radical.correct_answer))
+
     def test_choose_question_avoids_three_identical_types_in_a_row(self) -> None:
         difficulty = all_difficulties()[0]
         rng = random.Random(7)
@@ -171,6 +225,67 @@ class MazeBattleQuestLogicTests(unittest.TestCase):
         )
 
         self.assertNotEqual(question.question_type, "idiom")
+
+    def test_choose_question_can_return_new_required_types(self) -> None:
+        difficulty = all_difficulties()[0]
+        english_types = set()
+        knowledge_types = set()
+        for seed in range(20):
+            question = choose_question(
+                random.Random(seed),
+                difficulty,
+                history=(),
+                idiom_entries=(
+                    IdiomEntry(text="欢声雷动", grade_label="一年级"),
+                    IdiomEntry(text="春暖花开", grade_label="一年级"),
+                    IdiomEntry(text="勇往直前", grade_label="一年级"),
+                    IdiomEntry(text="温故知新", grade_label="一年级"),
+                ),
+                keyboard_sequences=("maze123",),
+                english_entries=(
+                    EnglishEntry(prompt_en="book", answer_zh="书", distractors_zh=("本子", "铅笔", "书包")),
+                ),
+                knowledge_entries=(
+                    KnowledgeEntry(prompt_text="彩虹常见有几种颜色？", correct_answer="7", distractors=("5", "6", "8")),
+                ),
+            )
+            if question.question_type == "english":
+                english_types.add(question.question_type)
+            if question.question_type == "knowledge":
+                knowledge_types.add(question.question_type)
+
+        self.assertEqual(english_types, {"english"})
+        self.assertEqual(knowledge_types, {"knowledge"})
+
+    def test_choose_question_can_return_extra_extension_types(self) -> None:
+        difficulty = all_difficulties()[1]
+        seen_types = set()
+        for seed in range(60):
+            question = choose_question(
+                random.Random(seed),
+                difficulty,
+                history=(),
+                idiom_entries=(
+                    IdiomEntry(text="欢声雷动", grade_label="一年级"),
+                    IdiomEntry(text="春暖花开", grade_label="一年级"),
+                    IdiomEntry(text="勇往直前", grade_label="一年级"),
+                    IdiomEntry(text="温故知新", grade_label="一年级"),
+                ),
+                keyboard_sequences=("maze123",),
+                english_entries=(
+                    EnglishEntry(prompt_en="book", answer_zh="书", distractors_zh=("本子", "铅笔", "书包")),
+                ),
+                knowledge_entries=(
+                    KnowledgeEntry(prompt_text="彩虹常见有几种颜色？", correct_answer="7", distractors=("5", "6", "8")),
+                ),
+                radical_entries=(
+                    RadicalEntry(prompt_text="哪个偏旁和“河”相同？", correct_answer="氵", distractors=("扌", "亻", "木")),
+                ),
+            )
+            if question.question_type in {"direction", "memory", "radical"}:
+                seen_types.add(question.question_type)
+
+        self.assertEqual(seen_types, {"direction", "memory", "radical"})
 
     def test_apply_battle_result_handles_enemy_damage_and_mage_shield(self) -> None:
         difficulty = all_difficulties()[0]
