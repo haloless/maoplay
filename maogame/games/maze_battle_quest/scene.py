@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
+from pathlib import Path
 import string
 
 import pygame
@@ -32,6 +34,7 @@ from .logic import (
 
 VALID_TEXT_CHARS = set(string.ascii_letters + string.digits + string.punctuation + " ")
 _FADE_DURATION = 0.45
+_ASSET_DIR = Path(__file__).with_name("assets")
 
 
 @dataclass
@@ -57,8 +60,10 @@ class MazeBattleQuestScene(Scene):
         self.feedback_text = "请选择你的角色。"
         self.feedback_kind = "info"
         self.bump_timer = 0.0
+        self.animation_time = 0.0
         self.fade_effects: list[FadeEffect] = []
         self.result_menu_index = 0
+        self._scaled_sprite_cache: dict[tuple[str, int], pygame.Surface] = {}
         self.idiom_entries: tuple[IdiomEntry, ...] = (
             IdiomEntry(text="欢声雷动", grade_label="一年级"),
             IdiomEntry(text="春暖花开", grade_label="一年级"),
@@ -91,6 +96,7 @@ class MazeBattleQuestScene(Scene):
         return self._handle_result(event, runtime)
 
     def update(self, dt: float, runtime: Runtime) -> SceneTransition | None:
+        self.animation_time += dt
         self.bump_timer = max(0.0, self.bump_timer - dt)
         for effect in self.fade_effects:
             effect.ttl -= dt
@@ -99,7 +105,7 @@ class MazeBattleQuestScene(Scene):
 
     def render(self, surface: pygame.Surface, runtime: Runtime) -> None:
         palette = runtime.config.palette
-        surface.fill(palette.background)
+        self._draw_scene_background(surface, runtime)
 
         if self.phase == "role-select":
             self._render_role_select(surface, runtime)
@@ -357,15 +363,15 @@ class MazeBattleQuestScene(Scene):
         subtitle = body_font.render("先选择一位角色进入迷宫。", True, palette.text)
         surface.blit(subtitle, subtitle.get_rect(center=(width // 2, 116)))
 
-        colors = [(204, 102, 90), (92, 126, 212), (88, 154, 116)]
         for index, player_class in enumerate(all_player_classes()):
             rect = pygame.Rect(90 + index * 260, 190, 220, 250)
             fill = palette.card_selected if index == self.player_class_index else palette.card
             pygame.draw.rect(surface, fill, rect, border_radius=24)
             pygame.draw.rect(surface, palette.card_border, rect, width=2, border_radius=24)
-            icon_rect = pygame.Rect(rect.left + 72, rect.top + 28, 76, 76)
-            pygame.draw.rect(surface, colors[index], icon_rect, border_radius=16)
-            pygame.draw.rect(surface, palette.text, icon_rect, width=3, border_radius=16)
+            glow_rect = pygame.Rect(rect.left + 52, rect.top + 18, 116, 116)
+            pygame.draw.ellipse(surface, palette.accent_soft, glow_rect)
+            icon_rect = pygame.Rect(rect.left + 70, rect.top + 28, 80, 80)
+            self._draw_sprite(surface, runtime, self._player_sprite_name(player_class.class_id), icon_rect)
             label = card_title_font.render(player_class.title, True, palette.text)
             surface.blit(label, label.get_rect(center=(rect.centerx, rect.top + 138)))
             summary = card_text_font.render(player_class.summary, True, palette.text)
@@ -439,14 +445,15 @@ class MazeBattleQuestScene(Scene):
         for y, row in enumerate(self.layout.cells):
             for x, cell in enumerate(row):
                 cell_rect = pygame.Rect(origin_x + x * cell_size, origin_y + y * cell_size, cell_size, cell_size)
-                pygame.draw.rect(surface, (248, 250, 255), cell_rect)
+                floor_color = (248, 250, 255) if (x + y) % 2 == 0 else (239, 244, 252)
+                pygame.draw.rect(surface, floor_color, cell_rect)
                 if (x, y) == self.layout.chest_pos:
-                    chest_rect = cell_rect.inflate(-cell_size // 3, -cell_size // 3)
-                    pygame.draw.rect(surface, (232, 188, 74), chest_rect, border_radius=6)
-                    pygame.draw.rect(surface, palette.text, chest_rect, width=2, border_radius=6)
+                    chest_rect = cell_rect.inflate(-cell_size // 6, -cell_size // 6)
+                    self._draw_shadow(surface, chest_rect, alpha=70)
+                    self._draw_sprite(surface, runtime, "chest", chest_rect)
                 for enemy in self.enemies_by_id.values():
                     if enemy.grid_pos == (x, y):
-                        self._draw_enemy(surface, cell_rect, enemy.enemy_kind, 255)
+                        self._draw_enemy(surface, runtime, cell_rect, enemy.enemy_kind, 255)
                 for index, direction in enumerate(("N", "E", "S", "W")):
                     if not cell.walls[index]:
                         continue
@@ -467,7 +474,7 @@ class MazeBattleQuestScene(Scene):
                 cell_size,
             )
             alpha = int(255 * (effect.ttl / _FADE_DURATION))
-            self._draw_enemy(surface, cell_rect, effect.enemy_kind, alpha)
+            self._draw_enemy(surface, runtime, cell_rect, effect.enemy_kind, alpha)
 
         player_rect = pygame.Rect(
             origin_x + self.run_state.player_pos[0] * cell_size,
@@ -475,7 +482,7 @@ class MazeBattleQuestScene(Scene):
             cell_size,
             cell_size,
         )
-        self._draw_player(surface, player_rect, highlight=self.bump_timer > 0)
+        self._draw_player(surface, runtime, player_rect, highlight=self.bump_timer > 0)
 
         footer = hud_font.render(self.feedback_text, True, self._feedback_color(palette))
         surface.blit(footer, footer.get_rect(center=(width // 2, height - 42)))
@@ -509,8 +516,10 @@ class MazeBattleQuestScene(Scene):
         timer_line = small_font.render("本题不限时，想清楚再作答。", True, palette.accent)
         surface.blit(timer_line, (card_rect.left + 28, card_rect.top + 102))
 
+        glow_rect = pygame.Rect(card_rect.left + 500, card_rect.top + 26, 156, 156)
+        pygame.draw.ellipse(surface, palette.accent_soft, glow_rect)
         enemy_rect = pygame.Rect(card_rect.left + 520, card_rect.top + 36, 120, 120)
-        self._draw_enemy(surface, enemy_rect, enemy.enemy_kind, 255)
+        self._draw_enemy(surface, runtime, enemy_rect, enemy.enemy_kind, 255)
 
         self._draw_wrapped_text(
             surface,
@@ -587,33 +596,32 @@ class MazeBattleQuestScene(Scene):
         }
         return labels.get(enemy_kind, "敌人")
 
-    def _draw_player(self, surface: pygame.Surface, cell_rect: pygame.Rect, highlight: bool) -> None:
-        colors = {
-            "warrior": (204, 102, 90),
-            "mage": (92, 126, 212),
-            "ranger": (88, 154, 116),
-        }
-        body_color = colors[self._player_class.class_id]
-        avatar = cell_rect.inflate(-cell_rect.width // 3, -cell_rect.height // 3)
-        pygame.draw.rect(surface, body_color, avatar, border_radius=8)
-        outline = (224, 107, 107) if highlight else (35, 49, 71)
-        pygame.draw.rect(surface, outline, avatar, width=2, border_radius=8)
+    def _draw_player(
+        self,
+        surface: pygame.Surface,
+        runtime: Runtime,
+        cell_rect: pygame.Rect,
+        highlight: bool,
+    ) -> None:
+        bob_offset = int(2 * (1 if highlight else 0.5) * math.sin(self.animation_time * 6.0))
+        avatar = cell_rect.inflate(-cell_rect.width // 6, -cell_rect.height // 6).move(0, bob_offset)
+        self._draw_shadow(surface, avatar, alpha=80)
+        self._draw_sprite(surface, runtime, self._player_sprite_name(self._player_class.class_id), avatar)
+        if highlight:
+            pygame.draw.rect(surface, (224, 107, 107), avatar, width=2, border_radius=10)
 
     def _draw_enemy(
-        self, surface: pygame.Surface, cell_rect: pygame.Rect, enemy_kind: str, alpha: int
+        self,
+        surface: pygame.Surface,
+        runtime: Runtime,
+        cell_rect: pygame.Rect,
+        enemy_kind: str,
+        alpha: int,
     ) -> None:
-        colors = {
-            "slime": (112, 202, 128),
-            "ghost": (170, 176, 221),
-            "guardian": (218, 122, 72),
-        }
-        enemy_surface = pygame.Surface(cell_rect.size, pygame.SRCALPHA)
-        fill = (*colors.get(enemy_kind, (112, 202, 128)), alpha)
-        outline = (35, 49, 71, alpha)
-        shape_rect = enemy_surface.get_rect().inflate(-cell_rect.width // 4, -cell_rect.height // 4)
-        pygame.draw.ellipse(enemy_surface, fill, shape_rect)
-        pygame.draw.ellipse(enemy_surface, outline, shape_rect, width=2)
-        surface.blit(enemy_surface, cell_rect.topleft)
+        bob_offset = int(2 * math.sin(self.animation_time * 5.0 + cell_rect.x * 0.01 + cell_rect.y * 0.01))
+        sprite_rect = cell_rect.inflate(-cell_rect.width // 6, -cell_rect.height // 6).move(0, bob_offset)
+        self._draw_shadow(surface, sprite_rect, alpha=max(30, alpha // 3))
+        self._draw_sprite(surface, runtime, self._enemy_sprite_name(enemy_kind), sprite_rect, alpha=alpha)
 
     def _draw_wrapped_text(
         self,
@@ -647,3 +655,82 @@ class MazeBattleQuestScene(Scene):
         if self.feedback_kind == "error":
             return palette.error
         return palette.text
+
+    def _draw_scene_background(self, surface: pygame.Surface, runtime: Runtime) -> None:
+        width, height = surface.get_size()
+        top = pygame.Color(237, 244, 255)
+        bottom = pygame.Color(214, 229, 246)
+        for y in range(height):
+            blend = y / max(1, height - 1)
+            color = (
+                int(top.r + (bottom.r - top.r) * blend),
+                int(top.g + (bottom.g - top.g) * blend),
+                int(top.b + (bottom.b - top.b) * blend),
+            )
+            pygame.draw.line(surface, color, (0, y), (width, y))
+        pygame.draw.circle(surface, (255, 255, 255), (width - 110, 80), 48)
+        pygame.draw.circle(surface, (228, 237, 250), (80, height - 70), 72)
+
+    def _draw_shadow(self, surface: pygame.Surface, rect: pygame.Rect, *, alpha: int) -> None:
+        shadow = pygame.Surface((rect.width, max(8, rect.height // 4)), pygame.SRCALPHA)
+        pygame.draw.ellipse(shadow, (34, 41, 56, alpha), shadow.get_rect())
+        surface.blit(shadow, (rect.left, rect.bottom - shadow.get_height() // 2))
+
+    def _draw_sprite(
+        self,
+        surface: pygame.Surface,
+        runtime: Runtime | None,
+        sprite_name: str,
+        rect: pygame.Rect,
+        *,
+        alpha: int = 255,
+    ) -> None:
+        sprite = self._scaled_sprite(runtime, sprite_name, max(rect.width, rect.height))
+        if sprite is None:
+            pygame.draw.rect(surface, (160, 170, 190), rect, border_radius=8)
+            return
+        sprite_surface = sprite.copy()
+        if alpha != 255:
+            sprite_surface.set_alpha(alpha)
+        sprite_rect = sprite_surface.get_rect(center=rect.center)
+        surface.blit(sprite_surface, sprite_rect)
+
+    def _scaled_sprite(
+        self,
+        runtime: Runtime | None,
+        sprite_name: str,
+        size: int,
+    ) -> pygame.Surface | None:
+        cache_key = (sprite_name, size)
+        if cache_key in self._scaled_sprite_cache:
+            return self._scaled_sprite_cache[cache_key]
+        sprite_path = _ASSET_DIR / f"{sprite_name}.png"
+        if runtime is None:
+            try:
+                base = pygame.image.load(sprite_path).convert_alpha()
+            except (FileNotFoundError, pygame.error):
+                return None
+        else:
+            try:
+                base = runtime.assets.image(sprite_path)
+            except (FileNotFoundError, pygame.error):
+                return None
+        scaled = pygame.transform.scale(base, (size, size))
+        self._scaled_sprite_cache[cache_key] = scaled
+        return scaled
+
+    def _player_sprite_name(self, class_id: str) -> str:
+        mapping = {
+            "warrior": "player_warrior",
+            "mage": "player_mage",
+            "ranger": "player_ranger",
+        }
+        return mapping[class_id]
+
+    def _enemy_sprite_name(self, enemy_kind: str) -> str:
+        mapping = {
+            "slime": "enemy_slime",
+            "ghost": "enemy_ghost",
+            "guardian": "enemy_guardian",
+        }
+        return mapping.get(enemy_kind, "enemy_slime")
