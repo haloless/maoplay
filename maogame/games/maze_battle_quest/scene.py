@@ -112,6 +112,8 @@ class MazeBattleQuestScene(Scene):
         self.feedback_text = "请选择你的角色。"
         self.feedback_kind = "info"
         self.bump_timer = 0.0
+        self.move_cooldown = 0.0
+        self.buffered_direction: str | None = None
         self.animation_time = 0.0
         self.player_hit_timer = 0.0
         self.enemy_hit_timer = 0.0
@@ -163,6 +165,7 @@ class MazeBattleQuestScene(Scene):
     def update(self, dt: float, runtime: Runtime) -> SceneTransition | None:
         self.animation_time += dt
         self.bump_timer = max(0.0, self.bump_timer - dt)
+        self.move_cooldown = max(0.0, self.move_cooldown - dt)
         self.player_hit_timer = max(0.0, self.player_hit_timer - dt)
         self.enemy_hit_timer = max(0.0, self.enemy_hit_timer - dt)
         self.screen_flash_timer = max(0.0, self.screen_flash_timer - dt)
@@ -173,6 +176,9 @@ class MazeBattleQuestScene(Scene):
         for sparkle in self.grid_sparkles:
             sparkle.ttl -= dt
         self.grid_sparkles = [sparkle for sparkle in self.grid_sparkles if sparkle.ttl > 0]
+
+        if self.phase == "maze" and self.buffered_direction is not None and self.move_cooldown <= 0:
+            self._consume_buffered_move(runtime)
         return None
 
     def render(self, surface: pygame.Surface, runtime: Runtime) -> None:
@@ -303,19 +309,33 @@ class MazeBattleQuestScene(Scene):
         if direction is None:
             return None
 
+        self.buffered_direction = direction
+        if self.move_cooldown <= 0:
+            self._consume_buffered_move(runtime)
+        return None
+
+    def _consume_buffered_move(self, runtime: Runtime) -> None:
+        if self.layout is None or self.run_state is None or self.buffered_direction is None:
+            return
+
+        direction = self.buffered_direction
+        self.buffered_direction = None
+
         movement = attempt_move(self.layout, self.run_state, direction, tuple(self.enemies_by_id.values()))
         self.run_state = movement.next_state
+        self.move_cooldown = 0.14
         if movement.hit_wall:
             self.bump_timer = 0.18
             self.screen_flash_timer = 0.10
             self.feedback_text = "前面是墙，走不过去。"
             self.feedback_kind = "error"
             self._play_sfx("wrong")
-            return None
+            return
 
         if movement.encountered_enemy_id is not None:
             self._open_battle(runtime, movement.encountered_enemy_id)
-            return None
+            self.move_cooldown = 0.0
+            return
 
         if movement.reached_chest:
             self.run_state = mark_finished(self.run_state)
@@ -325,12 +345,12 @@ class MazeBattleQuestScene(Scene):
             self.victory_glow_timer = 0.9
             self.screen_flash_timer = 0.24
             self._play_sfx("win")
-            return None
+            self.move_cooldown = 0.0
+            return
 
         self.feedback_text = "继续探索迷宫吧。"
         self.feedback_kind = "info"
         self._play_sfx("step", cooldown_s=0.02)
-        return None
 
     def _handle_battle(
         self, event: pygame.event.Event, runtime: Runtime
@@ -490,6 +510,8 @@ class MazeBattleQuestScene(Scene):
         self.enemy_hit_timer = 0.0
         self.screen_flash_timer = 0.0
         self.victory_glow_timer = 0.0
+        self.move_cooldown = 0.0
+        self.buffered_direction = None
         self.fog_enabled_for_run = self._difficulty.fog_enabled
         self.result_menu_index = 0
         self.phase = "maze"

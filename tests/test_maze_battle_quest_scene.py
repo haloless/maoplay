@@ -111,3 +111,44 @@ class MazeBattleQuestSceneTests(unittest.TestCase):
         scene._handle_maze(minimap_event, runtime)
 
         self.assertIn("小地图", scene.feedback_text)
+
+    def test_buffered_direction_executes_after_move_cooldown(self) -> None:
+        scene = MazeBattleQuestScene()
+        runtime = self._runtime()
+        scene._start_run(runtime)
+
+        first_direction = self._first_open_direction(scene.layout, scene.run_state.player_pos)
+        first_key = self._key_for_direction(first_direction)
+        first_event = pygame.event.Event(pygame.KEYDOWN, key=first_key, unicode="")
+        scene._handle_maze(first_event, runtime)
+        first_pos = scene.run_state.player_pos
+        self.assertGreater(scene.move_cooldown, 0.0)
+
+        second_direction = self._first_open_direction(scene.layout, scene.run_state.player_pos)
+        second_key = self._key_for_direction(second_direction)
+        second_event = pygame.event.Event(pygame.KEYDOWN, key=second_key, unicode="")
+        before_second = scene.run_state.player_pos
+        scene._handle_maze(second_event, runtime)
+
+        self.assertEqual(scene.run_state.player_pos, before_second)
+        self.assertEqual(scene.buffered_direction, second_direction)
+
+        scene.update(scene.move_cooldown + 0.01, runtime)
+        self.assertIsNone(scene.buffered_direction)
+        self.assertTrue(scene.run_state.player_pos != before_second or scene.phase != "maze")
+
+    def _first_open_direction(self, layout, pos) -> str:
+        cell = layout.cell_at(pos)
+        for direction, index in (("N", 0), ("E", 1), ("S", 2), ("W", 3)):
+            if not cell.walls[index]:
+                return direction
+        raise AssertionError("Expected at least one open direction")
+
+    def _key_for_direction(self, direction: str) -> int:
+        mapping = {
+            "N": pygame.K_UP,
+            "E": pygame.K_RIGHT,
+            "S": pygame.K_DOWN,
+            "W": pygame.K_LEFT,
+        }
+        return mapping[direction]
