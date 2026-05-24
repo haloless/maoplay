@@ -80,3 +80,24 @@ class MazeBattleQuestSceneTests(unittest.TestCase):
 
         scene._handle_maze(toggle_event, runtime)
         self.assertFalse(scene.fog_enabled_for_run)
+
+    def test_wrong_battle_answer_exposes_correct_answer_in_feedback(self) -> None:
+        scene = MazeBattleQuestScene()
+        runtime = self._runtime()
+
+        scene._start_run(runtime)
+        enemy = next(iter(scene.enemies_by_id.values()))
+        scene._open_battle(runtime, enemy.enemy_id)
+        question = scene.current_question
+        self.assertIsNotNone(question)
+
+        if question.input_mode == "choice":
+            wrong_index = next(
+                index for index, choice in enumerate(question.choices) if choice != question.correct_answer
+            )
+            scene.battle_choice_index = wrong_index
+        else:
+            scene.battle_text = "__wrong__"
+
+        scene._submit_current_answer(runtime)
+        self.assertIn("正确答案", scene.feedback_text)

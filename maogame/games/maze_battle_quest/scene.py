@@ -849,22 +849,25 @@ class MazeBattleQuestScene(Scene):
         hint = small_font.render(self.current_question.hint_text, True, palette.text)
         surface.blit(hint, (card_rect.left + 28, card_rect.top + 250))
 
+        feedback_line = small_font.render(self.feedback_text, True, self._feedback_color(palette))
+        surface.blit(feedback_line, (card_rect.left + 28, card_rect.top + 276))
+
         if self.current_question.input_mode == "choice":
             for index, choice in enumerate(self.current_question.choices):
-                rect = pygame.Rect(card_rect.left + 44, card_rect.top + 292 + index * 52, card_rect.width - 88, 42)
+                rect = pygame.Rect(card_rect.left + 44, card_rect.top + 316 + index * 48, card_rect.width - 88, 40)
                 fill = palette.card_selected if index == self.battle_choice_index else palette.accent_soft
                 pygame.draw.rect(surface, fill, rect, border_radius=14)
                 pygame.draw.rect(surface, palette.card_border, rect, width=2, border_radius=14)
                 label = body_font.render(f"{index + 1}. {choice}", True, palette.text)
-                surface.blit(label, (rect.left + 16, rect.top + 8))
+                surface.blit(label, (rect.left + 16, rect.top + 6))
         else:
-            input_rect = pygame.Rect(card_rect.left + 44, card_rect.top + 316, card_rect.width - 88, 60)
+            input_rect = pygame.Rect(card_rect.left + 44, card_rect.top + 324, card_rect.width - 88, 56)
             pygame.draw.rect(surface, palette.accent_soft, input_rect, border_radius=16)
             pygame.draw.rect(surface, palette.card_border, input_rect, width=2, border_radius=16)
             typed = body_font.render(self.battle_text or "请在这里输入...", True, palette.text)
-            surface.blit(typed, (input_rect.left + 16, input_rect.top + 16))
+            surface.blit(typed, (input_rect.left + 16, input_rect.top + 14))
             helper = small_font.render("Backspace 删除，回车提交。", True, palette.text)
-            surface.blit(helper, (input_rect.left, input_rect.bottom + 18))
+            surface.blit(helper, (input_rect.left, input_rect.bottom + 14))
 
     def _render_result_overlay(self, surface: pygame.Surface, runtime: Runtime) -> None:
         if self.run_state is None:
