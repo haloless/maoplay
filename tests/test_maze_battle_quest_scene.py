@@ -64,3 +64,19 @@ class MazeBattleQuestSceneTests(unittest.TestCase):
             scene._prepare_next_question(runtime)
             self.assertIsNotNone(scene.current_question)
             self.assertIn(scene.current_question.question_type, allowed)
+
+    def test_medium_difficulty_can_toggle_fog_with_f_key(self) -> None:
+        scene = MazeBattleQuestScene()
+        runtime = self._runtime()
+
+        scene.difficulty_index = 1  # medium
+        scene.question_mode_index = 0
+        scene._start_run(runtime)
+        self.assertFalse(scene.fog_enabled_for_run)
+
+        toggle_event = pygame.event.Event(pygame.KEYDOWN, key=pygame.K_f, unicode="f")
+        scene._handle_maze(toggle_event, runtime)
+        self.assertTrue(scene.fog_enabled_for_run)
+
+        scene._handle_maze(toggle_event, runtime)
+        self.assertFalse(scene.fog_enabled_for_run)

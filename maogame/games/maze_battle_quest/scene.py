@@ -117,6 +117,7 @@ class MazeBattleQuestScene(Scene):
         self.enemy_hit_timer = 0.0
         self.screen_flash_timer = 0.0
         self.victory_glow_timer = 0.0
+        self.fog_enabled_for_run = False
         self.fade_effects: list[FadeEffect] = []
         self.grid_sparkles: list[GridSparkle] = []
         self.result_menu_index = 0
@@ -277,6 +278,14 @@ class MazeBattleQuestScene(Scene):
             self.run_state, self.feedback_text = use_chest_hint(self.run_state, self.layout)
             self.feedback_kind = "info"
             self._play_sfx("hint")
+            return None
+
+        if event.key == pygame.K_f and self._difficulty.level_id == "medium":
+            self.fog_enabled_for_run = not self.fog_enabled_for_run
+            state_text = "开启" if self.fog_enabled_for_run else "关闭"
+            self.feedback_text = f"中等迷雾已{state_text}。"
+            self.feedback_kind = "info"
+            self._play_sfx("confirm")
             return None
 
         direction = {
@@ -475,6 +484,7 @@ class MazeBattleQuestScene(Scene):
         self.enemy_hit_timer = 0.0
         self.screen_flash_timer = 0.0
         self.victory_glow_timer = 0.0
+        self.fog_enabled_for_run = self._difficulty.fog_enabled
         self.result_menu_index = 0
         self.phase = "maze"
         self.feedback_text = f"方向键移动探索。当前模式：{self._question_mode.title}。战斗答题不限时。"
@@ -788,7 +798,7 @@ class MazeBattleQuestScene(Scene):
         footer = hud_font.render(self.feedback_text, True, self._feedback_color(palette))
         surface.blit(footer, footer.get_rect(center=(width // 2, height - 42)))
         controls = runtime.assets.font(18).render(
-            "方向键移动，H 获取提示，Esc 返回游戏列表。",
+            "方向键移动，H 获取提示，F(中等)切换迷雾，Esc 返回游戏列表。",
             True,
             palette.text,
         )
@@ -893,6 +903,8 @@ class MazeBattleQuestScene(Scene):
         self._draw_star_row(surface, chest_rect.centerx, chest_rect.bottom + 18, stars)
         lines = (
             f"分数：{self.run_state.score}",
+            f"击败敌人数：{len(self.run_state.defeated_enemy_ids)}",
+            f"剩余生命：{self.run_state.remaining_hearts}",
             f"答对题数：{self.run_state.correct_count}",
             f"答错题数：{self.run_state.wrong_count}",
             f"正确率：{accuracy}%",
@@ -900,7 +912,7 @@ class MazeBattleQuestScene(Scene):
         )
         for index, line in enumerate(lines):
             text = body_font.render(line, True, palette.text)
-            surface.blit(text, text.get_rect(center=(card_rect.centerx, card_rect.top + 206 + index * 28)))
+            surface.blit(text, text.get_rect(center=(card_rect.centerx, card_rect.top + 196 + index * 25)))
 
         buttons = ("再玩一局", "返回列表")
         for index, label in enumerate(buttons):
@@ -951,6 +963,13 @@ class MazeBattleQuestScene(Scene):
     ) -> None:
         bob_offset = int(2 * math.sin(self.animation_time * 5.0 + cell_rect.x * 0.01 + cell_rect.y * 0.01))
         sprite_rect = cell_rect.inflate(-cell_rect.width // 6, -cell_rect.height // 6).move(0, bob_offset)
+        if alpha < 255:
+            fade_progress = max(0.0, min(1.0, alpha / 255.0))
+            scale = 0.72 + 0.28 * fade_progress
+            scaled_w = max(8, int(sprite_rect.width * scale))
+            scaled_h = max(8, int(sprite_rect.height * scale))
+            sprite_rect = pygame.Rect(0, 0, scaled_w, scaled_h)
+            sprite_rect.center = cell_rect.center
         self._draw_shadow(surface, sprite_rect, alpha=max(30, alpha // 3))
         variant = "hit" if self.enemy_hit_timer > 0 and self.phase == "battle" else self._walk_variant()
         self._draw_sprite(surface, runtime, self._enemy_sprite_name(enemy_kind, variant=variant), sprite_rect, alpha=alpha)
@@ -1026,7 +1045,7 @@ class MazeBattleQuestScene(Scene):
         player_rect: pygame.Rect,
         cell_size: int,
     ) -> None:
-        if not self._difficulty.fog_enabled:
+        if not self.fog_enabled_for_run:
             return
 
         fog = pygame.Surface((maze_width, maze_height), pygame.SRCALPHA)
