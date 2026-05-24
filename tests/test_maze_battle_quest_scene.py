@@ -101,3 +101,13 @@ class MazeBattleQuestSceneTests(unittest.TestCase):
 
         scene._submit_current_answer(runtime)
         self.assertIn("正确答案", scene.feedback_text)
+
+    def test_pressing_m_in_maze_shows_minimap_placeholder_feedback(self) -> None:
+        scene = MazeBattleQuestScene()
+        runtime = self._runtime()
+
+        scene._start_run(runtime)
+        minimap_event = pygame.event.Event(pygame.KEYDOWN, key=pygame.K_m, unicode="m")
+        scene._handle_maze(minimap_event, runtime)
+
+        self.assertIn("小地图", scene.feedback_text)

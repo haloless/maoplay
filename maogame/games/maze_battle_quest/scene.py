@@ -280,6 +280,12 @@ class MazeBattleQuestScene(Scene):
             self._play_sfx("hint")
             return None
 
+        if event.key == pygame.K_m:
+            self.feedback_text = "小地图功能正在开发中，敬请期待。"
+            self.feedback_kind = "info"
+            self._play_sfx("confirm")
+            return None
+
         if event.key == pygame.K_f and self._difficulty.level_id == "medium":
             self.fog_enabled_for_run = not self.fog_enabled_for_run
             state_text = "开启" if self.fog_enabled_for_run else "关闭"
@@ -744,6 +750,12 @@ class MazeBattleQuestScene(Scene):
         surface.blit(hint_line, (820, 64))
         surface.blit(mode_line, (40, 90))
 
+        minimap_rect = pygame.Rect(width - 170, 18, 140, 36)
+        pygame.draw.rect(surface, palette.accent_soft, minimap_rect, border_radius=14)
+        pygame.draw.rect(surface, palette.card_border, minimap_rect, width=2, border_radius=14)
+        minimap_text = runtime.assets.font(16, bold=True).render("M 小地图(占位)", True, palette.text)
+        surface.blit(minimap_text, minimap_text.get_rect(center=minimap_rect.center))
+
         for y, row in enumerate(self.layout.cells):
             for x, cell in enumerate(row):
                 cell_rect = pygame.Rect(origin_x + x * cell_size, origin_y + y * cell_size, cell_size, cell_size)
@@ -798,7 +810,7 @@ class MazeBattleQuestScene(Scene):
         footer = hud_font.render(self.feedback_text, True, self._feedback_color(palette))
         surface.blit(footer, footer.get_rect(center=(width // 2, height - 42)))
         controls = runtime.assets.font(18).render(
-            "方向键移动，H 获取提示，F(中等)切换迷雾，Esc 返回游戏列表。",
+            "方向键移动，H 获取提示，M 小地图占位，F(中等)切换迷雾，Esc 返回游戏列表。",
             True,
             palette.text,
         )
