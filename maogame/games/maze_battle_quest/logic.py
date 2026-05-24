@@ -849,6 +849,7 @@ def choose_question(
     rng: Random,
     difficulty: DifficultyConfig,
     history: tuple[str, ...] = (),
+    allowed_types: tuple[str, ...] | None = None,
     idiom_entries: tuple[IdiomEntry, ...] | None = None,
     keyboard_sequences: tuple[str, ...] | None = None,
     english_entries: tuple[EnglishEntry, ...] | None = None,
@@ -865,8 +866,21 @@ def choose_question(
         "memory": lambda: build_memory_question(rng, difficulty),
         "radical": lambda: build_radical_question(rng, difficulty, radical_entries),
     }
-    available_types = list(builders)
-    if len(history) >= 2 and history[-1] == history[-2] and history[-1] in available_types:
+    if allowed_types is None:
+        available_types = list(builders)
+    else:
+        allowed_set = set(allowed_types)
+        available_types = [question_type for question_type in builders if question_type in allowed_set]
+
+    if not available_types:
+        raise ValueError("Question selection requires at least one available question type.")
+
+    if (
+        len(history) >= 2
+        and history[-1] == history[-2]
+        and history[-1] in available_types
+        and len(available_types) > 1
+    ):
         available_types.remove(history[-1])
     question_type = rng.choice(available_types)
     return builders[question_type]()
@@ -952,12 +966,16 @@ def apply_battle_result(state: RunState, enemy: EnemySpawn, was_correct: bool) -
 
 
 def mark_finished(state: RunState) -> RunState:
+    if state.finish_reached:
+        return state
+
+    finish_bonus = 50 + max(0, state.remaining_hearts) * 10
     return RunState(
         player_class_id=state.player_class_id,
         player_pos=state.player_pos,
         remaining_hearts=state.remaining_hearts,
         defeated_enemy_ids=state.defeated_enemy_ids,
-        score=state.score,
+        score=state.score + finish_bonus,
         correct_count=state.correct_count,
         wrong_count=state.wrong_count,
         shields_remaining=state.shields_remaining,

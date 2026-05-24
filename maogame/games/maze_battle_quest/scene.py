@@ -53,11 +53,54 @@ class GridSparkle:
     color: tuple[int, int, int]
 
 
+@dataclass(frozen=True)
+class QuestionModeOption:
+    mode_id: str
+    title: str
+    summary: str
+    question_types: tuple[str, ...]
+
+
+QUESTION_MODES = (
+    QuestionModeOption(
+        mode_id="mixed",
+        title="综合模式",
+        summary="语文、数学、英语、常识与记忆题混合出现。",
+        question_types=("arithmetic", "idiom", "keyboard", "english", "knowledge", "direction", "memory", "radical"),
+    ),
+    QuestionModeOption(
+        mode_id="language",
+        title="语文模式",
+        summary="成语与偏旁题为主，搭配少量记忆题。",
+        question_types=("idiom", "radical", "memory"),
+    ),
+    QuestionModeOption(
+        mode_id="math",
+        title="数学模式",
+        summary="算术与方向规律为主，强化推理。",
+        question_types=("arithmetic", "direction", "memory"),
+    ),
+    QuestionModeOption(
+        mode_id="english",
+        title="英语模式",
+        summary="英语词义与键盘输入题为主。",
+        question_types=("english", "keyboard", "memory"),
+    ),
+    QuestionModeOption(
+        mode_id="knowledge",
+        title="常识模式",
+        summary="常识题搭配方向与记忆题。",
+        question_types=("knowledge", "direction", "memory"),
+    ),
+)
+
+
 class MazeBattleQuestScene(Scene):
     def __init__(self) -> None:
         self.phase = "role-select"
         self.player_class_index = 0
         self.difficulty_index = 0
+        self.question_mode_index = 0
         self.layout = None
         self.run_state = None
         self.enemies_by_id: dict[str, EnemySpawn] = {}
@@ -108,6 +151,8 @@ class MazeBattleQuestScene(Scene):
             return self._handle_role_select(event, runtime)
         if self.phase == "difficulty-select":
             return self._handle_difficulty_select(event, runtime)
+        if self.phase == "mode-select":
+            return self._handle_mode_select(event, runtime)
         if self.phase == "maze":
             return self._handle_maze(event, runtime)
         if self.phase == "battle":
@@ -139,6 +184,10 @@ class MazeBattleQuestScene(Scene):
             return
         if self.phase == "difficulty-select":
             self._render_difficulty_select(surface, runtime)
+            self._draw_scene_flash(surface)
+            return
+        if self.phase == "mode-select":
+            self._render_mode_select(surface, runtime)
             self._draw_scene_flash(surface)
             return
 
@@ -184,6 +233,29 @@ class MazeBattleQuestScene(Scene):
             return None
         if event.key in (pygame.K_RIGHT, pygame.K_DOWN):
             self.difficulty_index = move_selection(self.difficulty_index, 1, len(all_difficulties()))
+            self._play_sfx("move")
+            return None
+        if is_confirm_key(event):
+            self.phase = "mode-select"
+            self.feedback_text = "请选择题目模式。"
+            self.screen_flash_timer = 0.10
+            self._play_sfx("confirm")
+        return None
+
+    def _handle_mode_select(
+        self, event: pygame.event.Event, runtime: Runtime
+    ) -> SceneTransition | None:
+        if event.key in (pygame.K_ESCAPE, pygame.K_BACKSPACE):
+            self.phase = "difficulty-select"
+            self.feedback_text = "请选择迷宫难度。"
+            self._play_sfx("back")
+            return None
+        if event.key in (pygame.K_LEFT, pygame.K_UP):
+            self.question_mode_index = move_selection(self.question_mode_index, -1, len(QUESTION_MODES))
+            self._play_sfx("move")
+            return None
+        if event.key in (pygame.K_RIGHT, pygame.K_DOWN):
+            self.question_mode_index = move_selection(self.question_mode_index, 1, len(QUESTION_MODES))
             self._play_sfx("move")
             return None
         if is_confirm_key(event):
@@ -405,7 +477,7 @@ class MazeBattleQuestScene(Scene):
         self.victory_glow_timer = 0.0
         self.result_menu_index = 0
         self.phase = "maze"
-        self.feedback_text = "方向键移动探索。战斗答题不限时。"
+        self.feedback_text = f"方向键移动探索。当前模式：{self._question_mode.title}。战斗答题不限时。"
         self.feedback_kind = "info"
 
     def _open_battle(self, runtime: Runtime, enemy_id: str) -> None:
@@ -425,6 +497,7 @@ class MazeBattleQuestScene(Scene):
             runtime.rng,
             self._difficulty,
             tuple(self.question_history),
+            allowed_types=self._question_mode.question_types,
             idiom_entries=self.idiom_entries,
         )
         self.question_history.append(self.current_question.question_type)
@@ -439,6 +512,7 @@ class MazeBattleQuestScene(Scene):
             player_answer = self.current_question.choices[self.battle_choice_index]
         else:
             player_answer = self.battle_text
+        correct_answer = self.current_question.correct_answer
         was_correct = judge_answer(self.current_question, player_answer)
         resolution = apply_battle_result(self.run_state, enemy, was_correct)
         self.run_state = resolution.next_state
@@ -480,13 +554,13 @@ class MazeBattleQuestScene(Scene):
             self.feedback_kind = "success"
             self._play_sfx("correct")
         elif resolution.player_damaged:
-            self.feedback_text = "回答错误，失去 1 颗心。"
+            self.feedback_text = f"回答错误，正确答案：{correct_answer}。失去 1 颗心。"
             self.feedback_kind = "error"
             self.player_hit_timer = 0.24
             self.screen_flash_timer = 0.16
             self._play_sfx("wrong")
         else:
-            self.feedback_text = "魔法护盾生效，这次没有掉血。"
+            self.feedback_text = f"魔法护盾生效，正确答案：{correct_answer}。"
             self.feedback_kind = "info"
             self.player_hit_timer = 0.16
             self.screen_flash_timer = 0.10
@@ -500,6 +574,10 @@ class MazeBattleQuestScene(Scene):
     @property
     def _difficulty(self):
         return all_difficulties()[self.difficulty_index]
+
+    @property
+    def _question_mode(self) -> QuestionModeOption:
+        return QUESTION_MODES[self.question_mode_index]
 
     def _render_role_select(self, surface: pygame.Surface, runtime: Runtime) -> None:
         width = runtime.config.window_width
@@ -590,8 +668,35 @@ class MazeBattleQuestScene(Scene):
         pygame.draw.rect(surface, palette.card_border, tip_card, width=2, border_radius=24)
         tip = small_font.render("建议先从简单开始熟悉宝箱路线与题目节奏。", True, palette.text)
         surface.blit(tip, tip.get_rect(center=(tip_card.centerx, tip_card.centery - 10)))
-        footer = small_font.render("回车开始挑战，Esc 返回上一步。", True, palette.text)
+        footer = small_font.render("回车进入题目模式选择，Esc 返回上一步。", True, palette.text)
         surface.blit(footer, footer.get_rect(center=(width // 2, 536)))
+
+    def _render_mode_select(self, surface: pygame.Surface, runtime: Runtime) -> None:
+        width = runtime.config.window_width
+        palette = runtime.config.palette
+        body_font = runtime.assets.font(24)
+        small_font = runtime.assets.font(20)
+
+        self._draw_stage_banner(
+            surface,
+            runtime,
+            title="选择题目模式",
+            subtitle=f"当前难度：{self._difficulty.title}，当前角色：{self._player_class.title}",
+            rect=pygame.Rect(144, 34, 672, 112),
+        )
+
+        for index, mode in enumerate(QUESTION_MODES):
+            rect = pygame.Rect(110, 180 + index * 78, 740, 64)
+            fill = palette.card_selected if index == self.question_mode_index else palette.card
+            pygame.draw.rect(surface, fill, rect, border_radius=18)
+            pygame.draw.rect(surface, palette.card_border, rect, width=2, border_radius=18)
+            title = body_font.render(mode.title, True, palette.text)
+            summary = small_font.render(mode.summary, True, palette.text)
+            surface.blit(title, (rect.left + 18, rect.top + 10))
+            surface.blit(summary, (rect.left + 182, rect.top + 16))
+
+        tip = small_font.render("方向键切换模式，回车开始，Esc 返回难度选择。", True, palette.text)
+        surface.blit(tip, tip.get_rect(center=(width // 2, 594)))
 
     def _render_maze(self, surface: pygame.Surface, runtime: Runtime) -> None:
         if self.layout is None or self.run_state is None:
@@ -615,13 +720,19 @@ class MazeBattleQuestScene(Scene):
         title = title_font.render("迷宫勇者寻宝", True, palette.text)
         surface.blit(title, (40, 26))
         hero_line = hud_font.render(f"角色：{self._player_class.title}", True, palette.text)
+        difficulty_line = hud_font.render(f"难度：{self._difficulty.title}", True, palette.text)
+        defeated_line = hud_font.render(f"击败：{len(self.run_state.defeated_enemy_ids)}", True, palette.text)
         hearts_line = hud_font.render(f"生命：{self.run_state.remaining_hearts}", True, palette.text)
         score_line = hud_font.render(f"分数：{self.run_state.score}", True, palette.text)
         hint_line = hud_font.render(f"提示：{self.run_state.hints_remaining}", True, palette.text)
+        mode_line = runtime.assets.font(18).render(f"题目模式：{self._question_mode.title}", True, palette.text)
         surface.blit(hero_line, (40, 64))
-        surface.blit(hearts_line, (300, 64))
-        surface.blit(score_line, (470, 64))
-        surface.blit(hint_line, (640, 64))
+        surface.blit(difficulty_line, (220, 64))
+        surface.blit(defeated_line, (400, 64))
+        surface.blit(hearts_line, (540, 64))
+        surface.blit(score_line, (680, 64))
+        surface.blit(hint_line, (820, 64))
+        surface.blit(mode_line, (40, 90))
 
         for y, row in enumerate(self.layout.cells):
             for x, cell in enumerate(row):
@@ -672,6 +783,7 @@ class MazeBattleQuestScene(Scene):
             cell_size,
         )
         self._draw_player(surface, runtime, player_rect, highlight=self.bump_timer > 0)
+        self._draw_fog_of_war(surface, origin_x, origin_y, maze_width, maze_height, player_rect, cell_size)
 
         footer = hud_font.render(self.feedback_text, True, self._feedback_color(palette))
         surface.blit(footer, footer.get_rect(center=(width // 2, height - 42)))
@@ -903,6 +1015,34 @@ class MazeBattleQuestScene(Scene):
         alpha = int(80 * (self.screen_flash_timer / 0.24))
         overlay.fill((255, 248, 216, max(0, min(alpha, 80))))
         surface.blit(overlay, (0, 0))
+
+    def _draw_fog_of_war(
+        self,
+        surface: pygame.Surface,
+        origin_x: int,
+        origin_y: int,
+        maze_width: int,
+        maze_height: int,
+        player_rect: pygame.Rect,
+        cell_size: int,
+    ) -> None:
+        if not self._difficulty.fog_enabled:
+            return
+
+        fog = pygame.Surface((maze_width, maze_height), pygame.SRCALPHA)
+        fog.fill((18, 24, 36, 190))
+
+        center = (player_rect.centerx - origin_x, player_rect.centery - origin_y)
+        vision_radius = max(72, cell_size * 2)
+        pygame.draw.circle(fog, (0, 0, 0, 0), center, vision_radius)
+        pygame.draw.circle(
+            fog,
+            (18, 24, 36, 110),
+            center,
+            vision_radius + cell_size // 2,
+            width=max(8, cell_size // 3),
+        )
+        surface.blit(fog, (origin_x, origin_y))
 
     def _draw_stage_banner(
         self,

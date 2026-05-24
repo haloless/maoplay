@@ -355,6 +355,26 @@ class MazeBattleQuestLogicTests(unittest.TestCase):
 
         self.assertEqual(seen_types, {"direction", "memory", "radical"})
 
+    def test_choose_question_respects_allowed_types_for_mode(self) -> None:
+        difficulty = all_difficulties()[1]
+        allowed = {"english", "keyboard", "memory"}
+        seen = set()
+        for seed in range(80):
+            question = choose_question(
+                random.Random(seed),
+                difficulty,
+                allowed_types=("english", "keyboard", "memory"),
+                idiom_entries=(
+                    IdiomEntry(text="欢声雷动", grade_label="一年级"),
+                    IdiomEntry(text="春暖花开", grade_label="一年级"),
+                    IdiomEntry(text="勇往直前", grade_label="一年级"),
+                    IdiomEntry(text="温故知新", grade_label="一年级"),
+                ),
+            )
+            self.assertIn(question.question_type, allowed)
+            seen.add(question.question_type)
+        self.assertEqual(seen, allowed)
+
     def test_apply_battle_result_handles_enemy_damage_and_mage_shield(self) -> None:
         difficulty = all_difficulties()[0]
         layout = build_maze(random.Random(13), difficulty)
@@ -392,6 +412,30 @@ class MazeBattleQuestLogicTests(unittest.TestCase):
 
         self.assertEqual(compute_star_rating(state), 0)
         self.assertEqual(compute_star_rating(finished_state), 3)
+
+    def test_mark_finished_applies_chest_and_heart_bonus_once(self) -> None:
+        difficulty = all_difficulties()[0]
+        layout = build_maze(random.Random(97), difficulty)
+        base_state = initial_run_state(layout, difficulty, player_class_for("warrior"))
+        scored_state = base_state.__class__(
+            player_class_id=base_state.player_class_id,
+            player_pos=layout.chest_pos,
+            remaining_hearts=3,
+            defeated_enemy_ids=base_state.defeated_enemy_ids,
+            score=25,
+            correct_count=base_state.correct_count,
+            wrong_count=base_state.wrong_count,
+            shields_remaining=base_state.shields_remaining,
+            hints_remaining=base_state.hints_remaining,
+            finish_reached=False,
+        )
+
+        finished = mark_finished(scored_state)
+        self.assertTrue(finished.finish_reached)
+        self.assertEqual(finished.score, 25 + 50 + 3 * 10)
+
+        finished_again = mark_finished(finished)
+        self.assertEqual(finished_again.score, finished.score)
 
     def test_hunter_hint_consumes_one_charge(self) -> None:
         difficulty = all_difficulties()[0]

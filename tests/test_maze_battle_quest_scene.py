@@ -3,6 +3,8 @@ import random
 import unittest
 from unittest.mock import MagicMock
 
+import pygame
+
 os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
 
 from maogame.games.maze_battle_quest.scene import MazeBattleQuestScene
@@ -45,3 +47,20 @@ class MazeBattleQuestSceneTests(unittest.TestCase):
 
         self.assertEqual(scene.phase, "maze")
         self.assertNotIn(enemy.enemy_id, scene.enemies_by_id)
+
+    def test_difficulty_confirm_enters_mode_select_and_mode_filters_questions(self) -> None:
+        scene = MazeBattleQuestScene()
+        runtime = self._runtime()
+
+        scene.phase = "difficulty-select"
+        enter_event = pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RETURN, unicode="\r")
+        scene._handle_difficulty_select(enter_event, runtime)
+        self.assertEqual(scene.phase, "mode-select")
+
+        scene.question_mode_index = 3  # 英语模式
+        scene._start_run(runtime)
+        allowed = {"english", "keyboard", "memory"}
+        for _ in range(12):
+            scene._prepare_next_question(runtime)
+            self.assertIsNotNone(scene.current_question)
+            self.assertIn(scene.current_question.question_type, allowed)
