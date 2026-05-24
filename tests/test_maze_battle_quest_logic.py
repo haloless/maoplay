@@ -355,6 +355,44 @@ class MazeBattleQuestLogicTests(unittest.TestCase):
 
         self.assertEqual(seen_types, {"direction", "memory", "radical"})
 
+    def test_hard_mode_biases_toward_sequence_and_input_types(self) -> None:
+        easy = all_difficulties()[0]
+        hard = all_difficulties()[2]
+
+        easy_focus = 0
+        hard_focus = 0
+        target_types = {"keyboard", "memory", "direction"}
+
+        for seed in range(1200):
+            easy_question = choose_question(
+                random.Random(seed),
+                easy,
+                history=(),
+                idiom_entries=(
+                    IdiomEntry(text="欢声雷动", grade_label="一年级"),
+                    IdiomEntry(text="春暖花开", grade_label="一年级"),
+                    IdiomEntry(text="勇往直前", grade_label="一年级"),
+                    IdiomEntry(text="温故知新", grade_label="一年级"),
+                ),
+            )
+            hard_question = choose_question(
+                random.Random(seed + 10_000),
+                hard,
+                history=(),
+                idiom_entries=(
+                    IdiomEntry(text="欢声雷动", grade_label="一年级"),
+                    IdiomEntry(text="春暖花开", grade_label="一年级"),
+                    IdiomEntry(text="勇往直前", grade_label="一年级"),
+                    IdiomEntry(text="温故知新", grade_label="一年级"),
+                ),
+            )
+            if easy_question.question_type in target_types:
+                easy_focus += 1
+            if hard_question.question_type in target_types:
+                hard_focus += 1
+
+        self.assertGreater(hard_focus, easy_focus)
+
     def test_choose_question_respects_allowed_types_for_mode(self) -> None:
         difficulty = all_difficulties()[1]
         allowed = {"english", "keyboard", "memory"}

@@ -69,28 +69,34 @@ QUESTION_MODES = (
         question_types=("arithmetic", "idiom", "keyboard", "english", "knowledge", "direction", "memory", "radical"),
     ),
     QuestionModeOption(
-        mode_id="language",
+        mode_id="chinese",
         title="语文模式",
-        summary="成语与偏旁题为主，搭配少量记忆题。",
-        question_types=("idiom", "radical", "memory"),
+        summary="聚焦语文题：成语填空与偏旁判断。",
+        question_types=("idiom", "radical"),
     ),
     QuestionModeOption(
         mode_id="math",
         title="数学模式",
-        summary="算术与方向规律为主，强化推理。",
-        question_types=("arithmetic", "direction", "memory"),
+        summary="聚焦数学推理：算术与方向规律。",
+        question_types=("arithmetic", "direction"),
     ),
     QuestionModeOption(
         mode_id="english",
         title="英语模式",
-        summary="英语词义与键盘输入题为主。",
-        question_types=("english", "keyboard", "memory"),
+        summary="聚焦英语词义理解。",
+        question_types=("english",),
+    ),
+    QuestionModeOption(
+        mode_id="typing",
+        title="键盘模式",
+        summary="聚焦键盘输入准确性。",
+        question_types=("keyboard",),
     ),
     QuestionModeOption(
         mode_id="knowledge",
         title="常识模式",
-        summary="常识题搭配方向与记忆题。",
-        question_types=("knowledge", "direction", "memory"),
+        summary="聚焦常识问答。",
+        question_types=("knowledge",),
     ),
 )
 

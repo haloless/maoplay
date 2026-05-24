@@ -7,7 +7,7 @@ import pygame
 
 os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
 
-from maogame.games.maze_battle_quest.scene import MazeBattleQuestScene
+from maogame.games.maze_battle_quest.scene import QUESTION_MODES, MazeBattleQuestScene
 
 
 class MazeBattleQuestSceneTests(unittest.TestCase):
@@ -57,9 +57,10 @@ class MazeBattleQuestSceneTests(unittest.TestCase):
         scene._handle_difficulty_select(enter_event, runtime)
         self.assertEqual(scene.phase, "mode-select")
 
-        scene.question_mode_index = 3  # 英语模式
+        english_index = next(index for index, mode in enumerate(QUESTION_MODES) if mode.mode_id == "english")
+        scene.question_mode_index = english_index
         scene._start_run(runtime)
-        allowed = {"english", "keyboard", "memory"}
+        allowed = {"english"}
         for _ in range(12):
             scene._prepare_next_question(runtime)
             self.assertIsNotNone(scene.current_question)

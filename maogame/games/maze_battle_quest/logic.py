@@ -882,7 +882,11 @@ def choose_question(
         and len(available_types) > 1
     ):
         available_types.remove(history[-1])
-    question_type = rng.choice(available_types)
+
+    weights = _question_weights_by_difficulty(difficulty)
+    weighted_pairs = [(question_type, weights.get(question_type, 1.0)) for question_type in available_types]
+    choices, probs = zip(*weighted_pairs)
+    question_type = rng.choices(choices, weights=probs, k=1)[0]
     return builders[question_type]()
 
 
@@ -1074,3 +1078,38 @@ def _keyboard_length_range(difficulty: DifficultyConfig) -> tuple[int, int]:
     if difficulty.level_id == "medium":
         return (6, 8)
     return (9, 12)
+
+
+def _question_weights_by_difficulty(difficulty: DifficultyConfig) -> dict[str, float]:
+    if difficulty.level_id == "easy":
+        return {
+            "arithmetic": 1.3,
+            "idiom": 1.2,
+            "keyboard": 0.9,
+            "english": 1.1,
+            "knowledge": 1.1,
+            "direction": 0.9,
+            "memory": 0.8,
+            "radical": 1.0,
+        }
+    if difficulty.level_id == "medium":
+        return {
+            "arithmetic": 1.2,
+            "idiom": 1.1,
+            "keyboard": 1.0,
+            "english": 1.0,
+            "knowledge": 1.0,
+            "direction": 1.1,
+            "memory": 1.1,
+            "radical": 1.0,
+        }
+    return {
+        "arithmetic": 1.0,
+        "idiom": 0.9,
+        "keyboard": 1.4,
+        "english": 0.9,
+        "knowledge": 0.9,
+        "direction": 1.3,
+        "memory": 1.4,
+        "radical": 1.0,
+    }
