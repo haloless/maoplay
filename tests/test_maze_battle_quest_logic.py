@@ -2,6 +2,9 @@ import random
 import unittest
 
 from maogame.games.maze_battle_quest.logic import (
+    DEFAULT_ENGLISH_ENTRIES,
+    DEFAULT_KNOWLEDGE_ENTRIES,
+    DEFAULT_RADICAL_ENTRIES,
     EnglishEntry,
     IdiomEntry,
     KnowledgeEntry,
@@ -24,6 +27,7 @@ from maogame.games.maze_battle_quest.logic import (
     find_farthest_cell,
     initial_run_state,
     judge_answer,
+    load_idiom_entries,
     mark_finished,
     place_enemies,
     player_class_for,
@@ -208,6 +212,70 @@ class MazeBattleQuestLogicTests(unittest.TestCase):
         self.assertIn(radical.correct_answer, radical.choices)
         self.assertTrue(judge_answer(radical, radical.correct_answer))
 
+    def test_direction_question_uses_rule_based_unique_answer(self) -> None:
+        for difficulty in all_difficulties():
+            seen_answers: dict[tuple[str, str], str] = {}
+            for seed in range(300):
+                question = build_direction_question(random.Random(seed), difficulty)
+                self.assertIn(question.correct_answer, question.choices)
+                self.assertEqual(len(question.choices), 4)
+                self.assertIsNotNone(question.metadata)
+                rule = str(question.metadata["rule"])
+                shown = str(question.metadata["shown"])
+                predicted = self._next_direction_from_rule(rule, shown)
+                self.assertEqual(predicted, question.correct_answer)
+                key = (rule, shown)
+                if key in seen_answers:
+                    self.assertEqual(seen_answers[key], question.correct_answer)
+                else:
+                    seen_answers[key] = question.correct_answer
+
+    def test_choice_questions_always_have_four_options_and_one_correct_answer(self) -> None:
+        difficulties = all_difficulties()
+        for difficulty in difficulties:
+            for seed in range(300):
+                question = choose_question(
+                    random.Random(seed),
+                    difficulty,
+                    history=(),
+                    idiom_entries=(
+                        IdiomEntry(text="欢声雷动", grade_label="一年级"),
+                        IdiomEntry(text="春暖花开", grade_label="一年级"),
+                        IdiomEntry(text="勇往直前", grade_label="一年级"),
+                        IdiomEntry(text="温故知新", grade_label="一年级"),
+                    ),
+                    keyboard_sequences=("maze123", "forest88", "magictrail"),
+                    english_entries=(
+                        EnglishEntry(prompt_en="book", answer_zh="书", distractors_zh=("本子", "铅笔", "书包")),
+                    ),
+                    knowledge_entries=(
+                        KnowledgeEntry(prompt_text="彩虹常见有几种颜色？", correct_answer="7", distractors=("5", "6", "8")),
+                    ),
+                    radical_entries=(
+                        RadicalEntry(prompt_text="哪个偏旁和“河”相同？", correct_answer="氵", distractors=("扌", "亻", "木")),
+                    ),
+                )
+                if question.input_mode != "choice":
+                    continue
+                self.assertEqual(len(question.choices), 4)
+                self.assertEqual(len(set(question.choices)), 4)
+                self.assertIn(question.correct_answer, question.choices)
+
+    def test_default_banks_are_large_enough_for_replay(self) -> None:
+        self.assertGreaterEqual(len(DEFAULT_ENGLISH_ENTRIES), 15)
+        self.assertGreaterEqual(len(DEFAULT_KNOWLEDGE_ENTRIES), 15)
+        self.assertGreaterEqual(len(DEFAULT_RADICAL_ENTRIES), 15)
+        self.assertGreaterEqual(len(load_idiom_entries()), 120)
+
+    def test_keyboard_pool_has_enough_variety_for_each_difficulty(self) -> None:
+        thresholds = {"easy": 7, "medium": 6, "hard": 6}
+        for difficulty in all_difficulties():
+            seen = {
+                build_keyboard_question(random.Random(seed), difficulty).correct_answer
+                for seed in range(300)
+            }
+            self.assertGreaterEqual(len(seen), thresholds[difficulty.level_id])
+
     def test_choose_question_avoids_three_identical_types_in_a_row(self) -> None:
         difficulty = all_difficulties()[0]
         rng = random.Random(7)
@@ -350,3 +418,23 @@ class MazeBattleQuestLogicTests(unittest.TestCase):
         dy = nxt[1] - current[1]
         mapping = {(0, -1): "N", (1, 0): "E", (0, 1): "S", (-1, 0): "W"}
         return mapping[(dx, dy)]
+
+    def _next_direction_from_rule(self, rule: str, shown: str) -> str:
+        if len(shown) < 2:
+            raise ValueError("Direction question requires at least two shown steps")
+        labels = ("上", "右", "下", "左")
+        index_by_label = {label: index for index, label in enumerate(labels)}
+
+        if rule == "alternate":
+            first = shown[0]
+            second = shown[1]
+            return second if shown[-1] == first else first
+
+        last_index = index_by_label[shown[-1]]
+        if rule == "rotate_cw":
+            return labels[(last_index + 1) % 4]
+        if rule == "rotate_ccw":
+            return labels[(last_index - 1) % 4]
+        if rule == "opposite":
+            return labels[(last_index + 2) % 4]
+        raise ValueError(f"Unsupported direction rule: {rule}")

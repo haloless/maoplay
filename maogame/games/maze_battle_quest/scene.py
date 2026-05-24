@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+from array import array
 from dataclasses import dataclass
 import math
 from pathlib import Path
 import string
+import time
 
 import pygame
 
@@ -70,10 +72,16 @@ class MazeBattleQuestScene(Scene):
         self.animation_time = 0.0
         self.player_hit_timer = 0.0
         self.enemy_hit_timer = 0.0
+        self.screen_flash_timer = 0.0
+        self.victory_glow_timer = 0.0
         self.fade_effects: list[FadeEffect] = []
         self.grid_sparkles: list[GridSparkle] = []
         self.result_menu_index = 0
         self._scaled_sprite_cache: dict[tuple[str, int], pygame.Surface] = {}
+        self._audio_attempted = False
+        self._audio_enabled = False
+        self._sfx: dict[str, pygame.mixer.Sound] = {}
+        self._sfx_last_played: dict[str, float] = {}
         self.idiom_entries: tuple[IdiomEntry, ...] = (
             IdiomEntry(text="欢声雷动", grade_label="一年级"),
             IdiomEntry(text="春暖花开", grade_label="一年级"),
@@ -88,6 +96,7 @@ class MazeBattleQuestScene(Scene):
             loaded_entries = ()
         if loaded_entries:
             self.idiom_entries = loaded_entries
+        self._init_audio()
 
     def handle_event(
         self, event: pygame.event.Event, runtime: Runtime
@@ -110,6 +119,8 @@ class MazeBattleQuestScene(Scene):
         self.bump_timer = max(0.0, self.bump_timer - dt)
         self.player_hit_timer = max(0.0, self.player_hit_timer - dt)
         self.enemy_hit_timer = max(0.0, self.enemy_hit_timer - dt)
+        self.screen_flash_timer = max(0.0, self.screen_flash_timer - dt)
+        self.victory_glow_timer = max(0.0, self.victory_glow_timer - dt)
         for effect in self.fade_effects:
             effect.ttl -= dt
         self.fade_effects = [effect for effect in self.fade_effects if effect.ttl > 0]
@@ -124,9 +135,11 @@ class MazeBattleQuestScene(Scene):
 
         if self.phase == "role-select":
             self._render_role_select(surface, runtime)
+            self._draw_scene_flash(surface)
             return
         if self.phase == "difficulty-select":
             self._render_difficulty_select(surface, runtime)
+            self._draw_scene_flash(surface)
             return
 
         self._render_maze(surface, runtime)
@@ -134,21 +147,27 @@ class MazeBattleQuestScene(Scene):
             self._render_battle_overlay(surface, runtime)
         elif self.phase == "result":
             self._render_result_overlay(surface, runtime)
+        self._draw_scene_flash(surface)
 
     def _handle_role_select(
         self, event: pygame.event.Event, runtime: Runtime
     ) -> SceneTransition | None:
         if event.key in (pygame.K_ESCAPE, pygame.K_BACKSPACE):
+            self._play_sfx("back")
             return SceneTransition(next_scene=runtime.launcher_scene())
         if event.key in (pygame.K_LEFT, pygame.K_UP):
             self.player_class_index = move_selection(self.player_class_index, -1, len(all_player_classes()))
+            self._play_sfx("move")
             return None
         if event.key in (pygame.K_RIGHT, pygame.K_DOWN):
             self.player_class_index = move_selection(self.player_class_index, 1, len(all_player_classes()))
+            self._play_sfx("move")
             return None
         if is_confirm_key(event):
             self.phase = "difficulty-select"
             self.feedback_text = "请选择迷宫难度。"
+            self.screen_flash_timer = 0.12
+            self._play_sfx("confirm")
         return None
 
     def _handle_difficulty_select(
@@ -157,14 +176,18 @@ class MazeBattleQuestScene(Scene):
         if event.key in (pygame.K_ESCAPE, pygame.K_BACKSPACE):
             self.phase = "role-select"
             self.feedback_text = "请选择你的角色。"
+            self._play_sfx("back")
             return None
         if event.key in (pygame.K_LEFT, pygame.K_UP):
             self.difficulty_index = move_selection(self.difficulty_index, -1, len(all_difficulties()))
+            self._play_sfx("move")
             return None
         if event.key in (pygame.K_RIGHT, pygame.K_DOWN):
             self.difficulty_index = move_selection(self.difficulty_index, 1, len(all_difficulties()))
+            self._play_sfx("move")
             return None
         if is_confirm_key(event):
+            self._play_sfx("start")
             self._start_run(runtime)
         return None
 
@@ -172,6 +195,7 @@ class MazeBattleQuestScene(Scene):
         self, event: pygame.event.Event, runtime: Runtime
     ) -> SceneTransition | None:
         if event.key == pygame.K_ESCAPE:
+            self._play_sfx("back")
             return SceneTransition(next_scene=runtime.launcher_scene())
 
         if self.layout is None or self.run_state is None:
@@ -180,6 +204,7 @@ class MazeBattleQuestScene(Scene):
         if event.key == pygame.K_h and self.run_state.hints_remaining > 0:
             self.run_state, self.feedback_text = use_chest_hint(self.run_state, self.layout)
             self.feedback_kind = "info"
+            self._play_sfx("hint")
             return None
 
         direction = {
@@ -195,8 +220,10 @@ class MazeBattleQuestScene(Scene):
         self.run_state = movement.next_state
         if movement.hit_wall:
             self.bump_timer = 0.18
+            self.screen_flash_timer = 0.10
             self.feedback_text = "前面是墙，走不过去。"
             self.feedback_kind = "error"
+            self._play_sfx("wrong")
             return None
 
         if movement.encountered_enemy_id is not None:
@@ -208,16 +235,21 @@ class MazeBattleQuestScene(Scene):
             self.phase = "result"
             self.feedback_text = "你找到宝箱了。"
             self.feedback_kind = "success"
+            self.victory_glow_timer = 0.9
+            self.screen_flash_timer = 0.24
+            self._play_sfx("win")
             return None
 
         self.feedback_text = "继续探索迷宫吧。"
         self.feedback_kind = "info"
+        self._play_sfx("step", cooldown_s=0.02)
         return None
 
     def _handle_battle(
         self, event: pygame.event.Event, runtime: Runtime
     ) -> SceneTransition | None:
         if event.key == pygame.K_ESCAPE:
+            self._play_sfx("back")
             return SceneTransition(next_scene=runtime.launcher_scene())
         if self.current_question is None:
             return None
@@ -226,19 +258,23 @@ class MazeBattleQuestScene(Scene):
             direct_choice = digit_choice(event, len(self.current_question.choices))
             if direct_choice is not None:
                 self.battle_choice_index = direct_choice
+                self._play_sfx("confirm")
                 self._submit_current_answer(runtime)
                 return None
             if event.key in (pygame.K_LEFT, pygame.K_UP):
                 self.battle_choice_index = move_selection(
                     self.battle_choice_index, -1, len(self.current_question.choices)
                 )
+                self._play_sfx("move")
                 return None
             if event.key in (pygame.K_RIGHT, pygame.K_DOWN):
                 self.battle_choice_index = move_selection(
                     self.battle_choice_index, 1, len(self.current_question.choices)
                 )
+                self._play_sfx("move")
                 return None
             if is_confirm_key(event):
+                self._play_sfx("confirm")
                 self._submit_current_answer(runtime)
             return None
 
@@ -247,6 +283,7 @@ class MazeBattleQuestScene(Scene):
             return None
         if is_confirm_key(event):
             if self.battle_text:
+                self._play_sfx("confirm")
                 self._submit_current_answer(runtime)
             return None
         typed = event.unicode if isinstance(event.unicode, str) else ""
@@ -258,16 +295,94 @@ class MazeBattleQuestScene(Scene):
         self, event: pygame.event.Event, runtime: Runtime
     ) -> SceneTransition | None:
         if event.key == pygame.K_ESCAPE:
+            self._play_sfx("back")
             return SceneTransition(next_scene=runtime.launcher_scene())
         if event.key in (pygame.K_LEFT, pygame.K_RIGHT, pygame.K_UP, pygame.K_DOWN):
             self.result_menu_index = 1 - self.result_menu_index
+            self._play_sfx("move")
             return None
         if is_confirm_key(event):
             if self.result_menu_index == 0:
+                self._play_sfx("start")
                 self._start_run(runtime)
                 return None
+            self._play_sfx("confirm")
             return SceneTransition(next_scene=runtime.launcher_scene())
         return None
+
+    def _make_tone_sound(self, frequency_hz: float, duration_ms: int, volume: float) -> pygame.mixer.Sound | None:
+        init = pygame.mixer.get_init()
+        if init is None:
+            return None
+        sample_rate, sample_format, channels = init
+        if abs(sample_format) != 16:
+            return None
+
+        signed = sample_format < 0
+        sample_count = max(1, int(sample_rate * duration_ms / 1000))
+        amplitude = int(32767 * max(0.0, min(volume, 1.0)))
+        pcm = array("h" if signed else "H")
+
+        for index in range(sample_count):
+            phase = (2.0 * math.pi * frequency_hz * index) / sample_rate
+            envelope = 1.0 - (index / sample_count)
+            sample = int(math.sin(phase) * amplitude * envelope)
+            if not signed:
+                sample += 32768
+            if channels <= 1:
+                pcm.append(sample)
+            else:
+                for _ in range(channels):
+                    pcm.append(sample)
+
+        try:
+            return pygame.mixer.Sound(buffer=pcm.tobytes())
+        except pygame.error:
+            return None
+
+    def _init_audio(self) -> None:
+        if self._audio_attempted:
+            return
+        self._audio_attempted = True
+
+        try:
+            if pygame.mixer.get_init() is None:
+                pygame.mixer.init(frequency=22050, size=-16, channels=1, buffer=512)
+        except pygame.error:
+            self._audio_enabled = False
+            return
+
+        sfx_map = {
+            "move": self._make_tone_sound(540.0, 55, 0.08),
+            "confirm": self._make_tone_sound(760.0, 80, 0.14),
+            "start": self._make_tone_sound(920.0, 140, 0.16),
+            "step": self._make_tone_sound(320.0, 35, 0.05),
+            "correct": self._make_tone_sound(980.0, 120, 0.19),
+            "wrong": self._make_tone_sound(220.0, 180, 0.18),
+            "hint": self._make_tone_sound(620.0, 120, 0.14),
+            "win": self._make_tone_sound(1180.0, 200, 0.22),
+            "back": self._make_tone_sound(420.0, 90, 0.10),
+        }
+        self._sfx = {name: sound for name, sound in sfx_map.items() if sound is not None}
+        self._audio_enabled = bool(self._sfx)
+
+    def _play_sfx(self, key: str, *, cooldown_s: float = 0.06) -> None:
+        if not self._audio_enabled:
+            return
+        sound = self._sfx.get(key)
+        if sound is None:
+            return
+
+        now = time.monotonic()
+        last = self._sfx_last_played.get(key, 0.0)
+        if now - last < cooldown_s:
+            return
+
+        try:
+            sound.play()
+            self._sfx_last_played[key] = now
+        except pygame.error:
+            self._audio_enabled = False
 
     def _start_run(self, runtime: Runtime) -> None:
         difficulty = self._difficulty
@@ -286,6 +401,8 @@ class MazeBattleQuestScene(Scene):
         self.grid_sparkles.clear()
         self.player_hit_timer = 0.0
         self.enemy_hit_timer = 0.0
+        self.screen_flash_timer = 0.0
+        self.victory_glow_timer = 0.0
         self.result_menu_index = 0
         self.phase = "maze"
         self.feedback_text = "方向键移动探索。战斗答题不限时。"
@@ -297,6 +414,8 @@ class MazeBattleQuestScene(Scene):
         self.battle_choice_index = 0
         self.battle_text = ""
         self.phase = "battle"
+        self.screen_flash_timer = 0.08
+        self._play_sfx("confirm")
         enemy = self.enemies_by_id[enemy_id]
         self.feedback_text = f"遭遇{self._enemy_label(enemy.enemy_kind)}，准备答题战斗。"
         self.feedback_kind = "info"
@@ -328,10 +447,12 @@ class MazeBattleQuestScene(Scene):
             self.fade_effects.append(FadeEffect(grid_pos=enemy.grid_pos, enemy_kind=enemy.enemy_kind))
             self._spawn_grid_sparkles(enemy.grid_pos, (255, 221, 122))
             self.enemies_by_id.pop(enemy.enemy_id, None)
+            self.screen_flash_timer = 0.14
         else:
             self.enemies_by_id[enemy.enemy_id] = resolution.next_enemy
             if was_correct:
                 self.enemy_hit_timer = 0.24
+                self.screen_flash_timer = 0.08
 
         if resolution.player_defeated:
             self.phase = "result"
@@ -339,6 +460,7 @@ class MazeBattleQuestScene(Scene):
             self.feedback_kind = "error"
             self.current_enemy_id = None
             self.current_question = None
+            self._play_sfx("wrong")
             return
 
         if resolution.enemy_defeated:
@@ -347,6 +469,7 @@ class MazeBattleQuestScene(Scene):
             self.feedback_kind = "success"
             self.current_enemy_id = None
             self.current_question = None
+            self._play_sfx("correct")
             return
 
         self.current_question = None
@@ -355,14 +478,19 @@ class MazeBattleQuestScene(Scene):
         if was_correct:
             self.feedback_text = "回答正确，敌人还剩一点体力。"
             self.feedback_kind = "success"
+            self._play_sfx("correct")
         elif resolution.player_damaged:
             self.feedback_text = "回答错误，失去 1 颗心。"
             self.feedback_kind = "error"
             self.player_hit_timer = 0.24
+            self.screen_flash_timer = 0.16
+            self._play_sfx("wrong")
         else:
             self.feedback_text = "魔法护盾生效，这次没有掉血。"
             self.feedback_kind = "info"
             self.player_hit_timer = 0.16
+            self.screen_flash_timer = 0.10
+            self._play_sfx("correct")
         self._prepare_next_question(runtime)
 
     @property
@@ -381,16 +509,24 @@ class MazeBattleQuestScene(Scene):
         card_title_font = runtime.assets.font(28, bold=True)
         card_text_font = runtime.assets.font(20)
 
-        title = title_font.render("迷宫勇者寻宝", True, palette.text)
-        surface.blit(title, title.get_rect(center=(width // 2, 74)))
-        subtitle = body_font.render("先选择一位角色进入迷宫。", True, palette.text)
-        surface.blit(subtitle, subtitle.get_rect(center=(width // 2, 116)))
+        self._draw_stage_banner(
+            surface,
+            runtime,
+            title="迷宫勇者寻宝",
+            subtitle="先挑一位伙伴，再出发去寻找会发光的宝箱。",
+            rect=pygame.Rect(150, 28, 660, 122),
+        )
+        self._draw_floating_orbs(surface, pygame.Rect(40, 24, 880, 130), palette.accent_soft)
 
         for index, player_class in enumerate(all_player_classes()):
             rect = pygame.Rect(90 + index * 260, 190, 220, 250)
             fill = palette.card_selected if index == self.player_class_index else palette.card
             pygame.draw.rect(surface, fill, rect, border_radius=24)
             pygame.draw.rect(surface, palette.card_border, rect, width=2, border_radius=24)
+            if index == self.player_class_index:
+                halo = pygame.Surface((rect.width + 18, rect.height + 18), pygame.SRCALPHA)
+                pygame.draw.rect(halo, (255, 223, 150, 92), halo.get_rect(), border_radius=30)
+                surface.blit(halo, (rect.left - 9, rect.top - 9))
             glow_rect = pygame.Rect(rect.left + 52, rect.top + 18, 116, 116)
             pygame.draw.ellipse(surface, palette.accent_soft, glow_rect)
             icon_rect = pygame.Rect(rect.left + 70, rect.top + 28, 80, 80)
@@ -399,9 +535,16 @@ class MazeBattleQuestScene(Scene):
             surface.blit(label, label.get_rect(center=(rect.centerx, rect.top + 138)))
             summary = card_text_font.render(player_class.summary, True, palette.text)
             surface.blit(summary, summary.get_rect(center=(rect.centerx, rect.top + 186)))
+            perk = "耐久更高" if player_class.bonus_hearts else "会护盾" if player_class.shield_charges else "有罗盘"
+            self._draw_info_chip(surface, runtime, pygame.Rect(rect.left + 44, rect.bottom - 56, 132, 30), perk)
+
+        preview_rect = pygame.Rect(222, 470, 516, 86)
+        pygame.draw.rect(surface, (255, 255, 255), preview_rect, border_radius=22)
+        pygame.draw.rect(surface, palette.card_border, preview_rect, width=2, border_radius=22)
+        self._draw_preview_strip(surface, runtime, preview_rect)
 
         footer = body_font.render("方向键选择，回车继续，Esc 返回。", True, palette.text)
-        surface.blit(footer, footer.get_rect(center=(width // 2, 520)))
+        surface.blit(footer, footer.get_rect(center=(width // 2, 596)))
 
     def _render_difficulty_select(self, surface: pygame.Surface, runtime: Runtime) -> None:
         width = runtime.config.window_width
@@ -410,18 +553,28 @@ class MazeBattleQuestScene(Scene):
         body_font = runtime.assets.font(24)
         small_font = runtime.assets.font(20)
 
-        title = title_font.render("选择难度", True, palette.text)
-        surface.blit(title, title.get_rect(center=(width // 2, 82)))
-        hero_line = body_font.render(f"当前角色：{self._player_class.title}", True, palette.accent)
-        surface.blit(hero_line, hero_line.get_rect(center=(width // 2, 126)))
+        self._draw_stage_banner(
+            surface,
+            runtime,
+            title="选择难度",
+            subtitle=f"当前角色：{self._player_class.title}，战斗不限时，按自己的节奏答题。",
+            rect=pygame.Rect(160, 34, 640, 112),
+        )
 
         for index, difficulty in enumerate(all_difficulties()):
             rect = pygame.Rect(120 + index * 240, 210, 200, 220)
             fill = palette.card_selected if index == self.difficulty_index else palette.card
             pygame.draw.rect(surface, fill, rect, border_radius=24)
             pygame.draw.rect(surface, palette.card_border, rect, width=2, border_radius=24)
+            if index == self.difficulty_index:
+                pulse = 70 + int(30 * (1 + math.sin(self.animation_time * 4.0 + index)))
+                highlight = pygame.Surface((rect.width + 16, rect.height + 16), pygame.SRCALPHA)
+                pygame.draw.rect(highlight, (255, 214, 122, pulse), highlight.get_rect(), border_radius=28)
+                surface.blit(highlight, (rect.left - 8, rect.top - 8))
             title_surf = body_font.render(difficulty.title, True, palette.text)
             surface.blit(title_surf, title_surf.get_rect(center=(rect.centerx, rect.top + 36)))
+            preview_rect = pygame.Rect(rect.left + 54, rect.top + 62, 92, 46)
+            self._draw_maze_preview(surface, runtime, preview_rect, difficulty)
             lines = (
                 f"迷宫：{difficulty.maze_width}x{difficulty.maze_height}",
                 f"敌人：{difficulty.normal_enemy_count + difficulty.elite_enemy_count}",
@@ -430,10 +583,15 @@ class MazeBattleQuestScene(Scene):
             )
             for line_index, line in enumerate(lines):
                 text = small_font.render(line, True, palette.text)
-                surface.blit(text, text.get_rect(center=(rect.centerx, rect.top + 86 + line_index * 30)))
+                surface.blit(text, text.get_rect(center=(rect.centerx, rect.top + 128 + line_index * 24)))
 
+        tip_card = pygame.Rect(260, 470, 440, 78)
+        pygame.draw.rect(surface, (255, 255, 255), tip_card, border_radius=24)
+        pygame.draw.rect(surface, palette.card_border, tip_card, width=2, border_radius=24)
+        tip = small_font.render("建议先从简单开始熟悉宝箱路线与题目节奏。", True, palette.text)
+        surface.blit(tip, tip.get_rect(center=(tip_card.centerx, tip_card.centery - 10)))
         footer = small_font.render("回车开始挑战，Esc 返回上一步。", True, palette.text)
-        surface.blit(footer, footer.get_rect(center=(width // 2, 510)))
+        surface.blit(footer, footer.get_rect(center=(width // 2, 536)))
 
     def _render_maze(self, surface: pygame.Surface, runtime: Runtime) -> None:
         if self.layout is None or self.run_state is None:
@@ -523,6 +681,11 @@ class MazeBattleQuestScene(Scene):
             palette.text,
         )
         surface.blit(controls, controls.get_rect(center=(width // 2, height - 16)))
+        if self.victory_glow_timer > 0 and self.run_state.finish_reached:
+            glow_alpha = int(90 * (self.victory_glow_timer / 0.9))
+            glow = pygame.Surface((maze_width + 64, maze_height + 64), pygame.SRCALPHA)
+            pygame.draw.rect(glow, (255, 227, 138, glow_alpha), glow.get_rect(), border_radius=40)
+            surface.blit(glow, (origin_x - 32, origin_y - 32))
 
     def _render_battle_overlay(self, surface: pygame.Surface, runtime: Runtime) -> None:
         if self.current_question is None or self.current_enemy_id is None:
@@ -596,10 +759,18 @@ class MazeBattleQuestScene(Scene):
         body_font = runtime.assets.font(24)
 
         success = self.run_state.finish_reached
-        title = title_font.render("成功找到宝箱" if success else "冒险结束", True, palette.text)
-        surface.blit(title, title.get_rect(center=(card_rect.centerx, card_rect.top + 52)))
+        ribbon_rect = pygame.Rect(card_rect.left + 84, card_rect.top + 20, card_rect.width - 168, 64)
+        self._draw_stage_banner(
+            surface,
+            runtime,
+            title="成功找到宝箱" if success else "冒险结束",
+            subtitle="一起看看这次探险成绩吧。",
+            rect=ribbon_rect,
+            title_size=38,
+            subtitle_size=20,
+        )
 
-        chest_rect = pygame.Rect(card_rect.centerx - 56, card_rect.top + 76, 112, 112)
+        chest_rect = pygame.Rect(card_rect.centerx - 56, card_rect.top + 94, 112, 112)
         self._draw_shadow(surface, chest_rect, alpha=90)
         self._draw_sprite(surface, runtime, "chest_open" if success else "chest", chest_rect)
         if success:
@@ -607,6 +778,7 @@ class MazeBattleQuestScene(Scene):
 
         accuracy = accuracy_percent(self.run_state.correct_count, self.run_state.wrong_count)
         stars = compute_star_rating(self.run_state)
+        self._draw_star_row(surface, chest_rect.centerx, chest_rect.bottom + 18, stars)
         lines = (
             f"分数：{self.run_state.score}",
             f"答对题数：{self.run_state.correct_count}",
@@ -616,7 +788,7 @@ class MazeBattleQuestScene(Scene):
         )
         for index, line in enumerate(lines):
             text = body_font.render(line, True, palette.text)
-            surface.blit(text, text.get_rect(center=(card_rect.centerx, card_rect.top + 120 + index * 38)))
+            surface.blit(text, text.get_rect(center=(card_rect.centerx, card_rect.top + 206 + index * 28)))
 
         buttons = ("再玩一局", "返回列表")
         for index, label in enumerate(buttons):
@@ -723,6 +895,111 @@ class MazeBattleQuestScene(Scene):
         shadow = pygame.Surface((rect.width, max(8, rect.height // 4)), pygame.SRCALPHA)
         pygame.draw.ellipse(shadow, (34, 41, 56, alpha), shadow.get_rect())
         surface.blit(shadow, (rect.left, rect.bottom - shadow.get_height() // 2))
+
+    def _draw_scene_flash(self, surface: pygame.Surface) -> None:
+        if self.screen_flash_timer <= 0:
+            return
+        overlay = pygame.Surface(surface.get_size(), pygame.SRCALPHA)
+        alpha = int(80 * (self.screen_flash_timer / 0.24))
+        overlay.fill((255, 248, 216, max(0, min(alpha, 80))))
+        surface.blit(overlay, (0, 0))
+
+    def _draw_stage_banner(
+        self,
+        surface: pygame.Surface,
+        runtime: Runtime,
+        *,
+        title: str,
+        subtitle: str,
+        rect: pygame.Rect,
+        title_size: int = 46,
+        subtitle_size: int = 24,
+    ) -> None:
+        palette = runtime.config.palette
+        banner = pygame.Surface(rect.size, pygame.SRCALPHA)
+        pygame.draw.rect(banner, (255, 255, 255, 210), banner.get_rect(), border_radius=28)
+        pygame.draw.rect(banner, (237, 225, 178, 180), banner.get_rect(), width=3, border_radius=28)
+        band = pygame.Rect(18, 18, rect.width - 36, rect.height - 36)
+        pygame.draw.rect(banner, (*palette.accent_soft, 160), band, border_radius=24)
+        surface.blit(banner, rect.topleft)
+
+        title_surf = runtime.assets.font(title_size, bold=True).render(title, True, palette.text)
+        subtitle_surf = runtime.assets.font(subtitle_size).render(subtitle, True, palette.text)
+        surface.blit(title_surf, title_surf.get_rect(center=(rect.centerx, rect.top + rect.height // 2 - 18)))
+        surface.blit(subtitle_surf, subtitle_surf.get_rect(center=(rect.centerx, rect.top + rect.height // 2 + 20)))
+
+    def _draw_floating_orbs(
+        self,
+        surface: pygame.Surface,
+        rect: pygame.Rect,
+        color: tuple[int, int, int],
+    ) -> None:
+        points = (
+            (rect.left + 32, rect.centery - 8, 12),
+            (rect.left + 96, rect.top + 22, 9),
+            (rect.right - 64, rect.top + 26, 11),
+            (rect.right - 122, rect.centery + 12, 8),
+        )
+        for index, (x, y, radius) in enumerate(points):
+            wobble = int(math.sin(self.animation_time * 2.8 + index) * 6)
+            pygame.draw.circle(surface, color, (x, y + wobble), radius)
+            pygame.draw.circle(surface, (255, 255, 255), (x - radius // 3, y + wobble - radius // 3), max(2, radius // 4))
+
+    def _draw_info_chip(self, surface: pygame.Surface, runtime: Runtime, rect: pygame.Rect, text: str) -> None:
+        palette = runtime.config.palette
+        pygame.draw.rect(surface, palette.accent_soft, rect, border_radius=14)
+        pygame.draw.rect(surface, palette.card_border, rect, width=2, border_radius=14)
+        label = runtime.assets.font(18, bold=True).render(text, True, palette.text)
+        surface.blit(label, label.get_rect(center=rect.center))
+
+    def _draw_preview_strip(self, surface: pygame.Surface, runtime: Runtime, rect: pygame.Rect) -> None:
+        palette = runtime.config.palette
+        title = runtime.assets.font(20, bold=True).render("冒险预览", True, palette.text)
+        copy = runtime.assets.font(18).render("穿过迷宫、答题击败怪物，最后打开宝箱。", True, palette.text)
+        surface.blit(title, (rect.left + 20, rect.top + 14))
+        surface.blit(copy, (rect.left + 20, rect.top + 46))
+        icons = (
+            ("player_warrior", pygame.Rect(rect.right - 194, rect.top + 18, 40, 40)),
+            ("enemy_slime", pygame.Rect(rect.right - 132, rect.top + 18, 40, 40)),
+            ("chest_open", pygame.Rect(rect.right - 70, rect.top + 18, 40, 40)),
+        )
+        for sprite_name, icon_rect in icons:
+            self._draw_shadow(surface, icon_rect, alpha=60)
+            self._draw_sprite(surface, runtime, sprite_name, icon_rect)
+
+    def _draw_maze_preview(
+        self,
+        surface: pygame.Surface,
+        runtime: Runtime,
+        rect: pygame.Rect,
+        difficulty,
+    ) -> None:
+        palette = runtime.config.palette
+        pygame.draw.rect(surface, (242, 247, 255), rect, border_radius=12)
+        pygame.draw.rect(surface, palette.card_border, rect, width=2, border_radius=12)
+        inner = rect.inflate(-10, -10)
+        cols = 4
+        rows = 2
+        cell_w = inner.width // cols
+        cell_h = inner.height // rows
+        for row in range(rows):
+            for col in range(cols):
+                tile_rect = pygame.Rect(inner.left + col * cell_w, inner.top + row * cell_h, cell_w - 2, cell_h - 2)
+                sprite_name = "tile_floor_a" if (row + col) % 2 == 0 else "tile_floor_b"
+                self._draw_asset_rect(surface, runtime, sprite_name, tile_rect)
+        chest_rect = pygame.Rect(inner.right - 18, inner.bottom - 18, 16, 16)
+        enemy_rect = pygame.Rect(inner.left + 4, inner.top + 4, 16, 16)
+        self._draw_sprite(surface, runtime, "chest", chest_rect)
+        self._draw_sprite(surface, runtime, "enemy_slime" if difficulty.elite_enemy_count == 0 else "enemy_guardian", enemy_rect)
+
+    def _draw_star_row(self, surface: pygame.Surface, center_x: int, y: int, stars: int) -> None:
+        filled = max(1, stars) if self.run_state and self.run_state.finish_reached else stars
+        for index in range(3):
+            radius = 10 if index < filled else 8
+            color = (255, 208, 92) if index < filled else (214, 223, 236)
+            x = center_x + (index - 1) * 28
+            pygame.draw.circle(surface, color, (x, y), radius)
+            pygame.draw.circle(surface, (255, 255, 255), (x, y), max(3, radius // 2))
 
     def _draw_grid_sparkle(
         self,

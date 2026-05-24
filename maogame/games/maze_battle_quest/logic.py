@@ -200,11 +200,28 @@ DEFAULT_KEYBOARD_SEQUENCES = (
     "cat42",
     "sun7",
     "maze9",
+    "tree5",
+    "moon8",
+    "fish3",
+    "book4",
+    "rain2",
     "brave12",
     "arrow321",
+    "flower66",
+    "dragon77",
+    "happycat",
+    "sunrise1",
+    "forest22",
+    "letter88",
     "pixelhero",
     "forest88",
     "magictrail",
+    "spacequest",
+    "starlight7",
+    "adventure88",
+    "treasure123",
+    "mazeguardian",
+    "cloudisland",
 )
 
 DEFAULT_ENGLISH_ENTRIES = (
@@ -213,6 +230,22 @@ DEFAULT_ENGLISH_ENTRIES = (
     EnglishEntry(prompt_en="sun", answer_zh="太阳", distractors_zh=("月亮", "星星", "白云")),
     EnglishEntry(prompt_en="book", answer_zh="书", distractors_zh=("铅笔", "尺子", "书包")),
     EnglishEntry(prompt_en="water", answer_zh="水", distractors_zh=("牛奶", "果汁", "面包")),
+    EnglishEntry(prompt_en="cat", answer_zh="小猫", distractors_zh=("小狗", "小兔", "小马")),
+    EnglishEntry(prompt_en="bird", answer_zh="小鸟", distractors_zh=("蝴蝶", "蜻蜓", "蜜蜂")),
+    EnglishEntry(prompt_en="moon", answer_zh="月亮", distractors_zh=("太阳", "彩虹", "白云")),
+    EnglishEntry(prompt_en="star", answer_zh="星星", distractors_zh=("月亮", "太阳", "流星")),
+    EnglishEntry(prompt_en="tree", answer_zh="树", distractors_zh=("花", "草", "叶子")),
+    EnglishEntry(prompt_en="flower", answer_zh="花", distractors_zh=("树", "草", "果实")),
+    EnglishEntry(prompt_en="milk", answer_zh="牛奶", distractors_zh=("水", "果汁", "米饭")),
+    EnglishEntry(prompt_en="rice", answer_zh="米饭", distractors_zh=("面条", "馒头", "牛奶")),
+    EnglishEntry(prompt_en="school", answer_zh="学校", distractors_zh=("公园", "超市", "医院")),
+    EnglishEntry(prompt_en="teacher", answer_zh="老师", distractors_zh=("医生", "司机", "警察")),
+    EnglishEntry(prompt_en="chair", answer_zh="椅子", distractors_zh=("桌子", "窗户", "书包")),
+    EnglishEntry(prompt_en="window", answer_zh="窗户", distractors_zh=("门", "墙", "地板")),
+    EnglishEntry(prompt_en="red", answer_zh="红色", distractors_zh=("蓝色", "绿色", "黄色")),
+    EnglishEntry(prompt_en="blue", answer_zh="蓝色", distractors_zh=("红色", "白色", "紫色")),
+    EnglishEntry(prompt_en="happy", answer_zh="开心", distractors_zh=("难过", "生气", "紧张")),
+    EnglishEntry(prompt_en="friend", answer_zh="朋友", distractors_zh=("老师", "家人", "邻居")),
 )
 
 DEFAULT_KNOWLEDGE_ENTRIES = (
@@ -221,6 +254,21 @@ DEFAULT_KNOWLEDGE_ENTRIES = (
     KnowledgeEntry(prompt_text="白天在天空中最常见的星体是什么？", correct_answer="太阳", distractors=("月亮", "火星", "北极星")),
     KnowledgeEntry(prompt_text="青蛙小时候生活在水里的名字是什么？", correct_answer="蝌蚪", distractors=("小鱼", "蚂蚁", "蜻蜓")),
     KnowledgeEntry(prompt_text="中国国旗上大星星旁边有几颗小星星？", correct_answer="4", distractors=("3", "5", "6")),
+    KnowledgeEntry(prompt_text="人体正常有几只眼睛？", correct_answer="2", distractors=("1", "3", "4")),
+    KnowledgeEntry(prompt_text="一周有几天？", correct_answer="7", distractors=("5", "6", "8")),
+    KnowledgeEntry(prompt_text="中国传统节日春节常用什么颜色表达喜庆？", correct_answer="红色", distractors=("黑色", "灰色", "棕色")),
+    KnowledgeEntry(prompt_text="植物进行光合作用主要需要哪一种气体？", correct_answer="二氧化碳", distractors=("氧气", "氮气", "氦气")),
+    KnowledgeEntry(prompt_text="地球围着哪个星体公转？", correct_answer="太阳", distractors=("月亮", "金星", "火星")),
+    KnowledgeEntry(prompt_text="1米等于多少厘米？", correct_answer="100", distractors=("10", "50", "1000")),
+    KnowledgeEntry(prompt_text="“春夏秋冬”中排在第三个的是哪一季？", correct_answer="秋", distractors=("春", "夏", "冬")),
+    KnowledgeEntry(prompt_text="熊猫主要吃什么？", correct_answer="竹子", distractors=("胡萝卜", "苹果", "玉米")),
+    KnowledgeEntry(prompt_text="红绿灯中表示“可以通行”的颜色是？", correct_answer="绿色", distractors=("红色", "黄色", "蓝色")),
+    KnowledgeEntry(prompt_text="一天有多少小时？", correct_answer="24", distractors=("12", "36", "48")),
+    KnowledgeEntry(prompt_text="我国常用的文字是什么？", correct_answer="汉字", distractors=("假名", "西里尔字母", "象形符号")),
+    KnowledgeEntry(prompt_text="下列哪种动物会下蛋？", correct_answer="母鸡", distractors=("小猫", "小狗", "小羊")),
+    KnowledgeEntry(prompt_text="“口渴了要喝什么”最合适？", correct_answer="水", distractors=("沙子", "石头", "树叶")),
+    KnowledgeEntry(prompt_text="太阳从哪个方向升起？", correct_answer="东", distractors=("西", "南", "北")),
+    KnowledgeEntry(prompt_text="写字时常用来擦错字的文具是？", correct_answer="橡皮", distractors=("尺子", "铅笔盒", "卷笔刀")),
 )
 
 DEFAULT_RADICAL_ENTRIES = (
@@ -229,10 +277,26 @@ DEFAULT_RADICAL_ENTRIES = (
     RadicalEntry(prompt_text="哪个偏旁和“你”相同？", correct_answer="亻", distractors=("讠", "木", "虫")),
     RadicalEntry(prompt_text="哪个偏旁和“树”相同？", correct_answer="木", distractors=("氵", "火", "纟")),
     RadicalEntry(prompt_text="哪个偏旁和“说”相同？", correct_answer="讠", distractors=("扌", "心", "山")),
+    RadicalEntry(prompt_text="哪个偏旁和“妈”相同？", correct_answer="女", distractors=("马", "亻", "氵")),
+    RadicalEntry(prompt_text="哪个偏旁和“喝”相同？", correct_answer="口", distractors=("氵", "扌", "木")),
+    RadicalEntry(prompt_text="哪个偏旁和“明”相同？", correct_answer="日", distractors=("月", "目", "田")),
+    RadicalEntry(prompt_text="哪个偏旁和“问”相同？", correct_answer="门", distractors=("口", "心", "木")),
+    RadicalEntry(prompt_text="哪个偏旁和“跑”相同？", correct_answer="足", distractors=("手", "口", "女")),
+    RadicalEntry(prompt_text="哪个偏旁和“林”相同？", correct_answer="木", distractors=("禾", "土", "日")),
+    RadicalEntry(prompt_text="哪个偏旁和“语”相同？", correct_answer="讠", distractors=("纟", "钅", "氵")),
+    RadicalEntry(prompt_text="哪个偏旁和“想”相同？", correct_answer="心", distractors=("口", "目", "扌")),
+    RadicalEntry(prompt_text="哪个偏旁和“鸡”相同？", correct_answer="鸟", distractors=("马", "鱼", "虫")),
+    RadicalEntry(prompt_text="哪个偏旁和“虫”相同？", correct_answer="虫", distractors=("鸟", "鱼", "犬")),
+    RadicalEntry(prompt_text="哪个偏旁和“休”相同？", correct_answer="亻", distractors=("扌", "讠", "氵")),
+    RadicalEntry(prompt_text="哪个偏旁和“海”相同？", correct_answer="氵", distractors=("木", "火", "口")),
+    RadicalEntry(prompt_text="哪个偏旁和“姐”相同？", correct_answer="女", distractors=("口", "土", "纟")),
+    RadicalEntry(prompt_text="哪个偏旁和“跑”中的“足”最接近？", correct_answer="足", distractors=("扌", "木", "火")),
+    RadicalEntry(prompt_text="哪个偏旁和“唱”相同？", correct_answer="口", distractors=("言", "心", "木")),
 )
 
 _ARROW_LABELS = ("上", "右", "下", "左")
 _ARROW_TO_GLYPH = {"上": "↑", "右": "→", "下": "↓", "左": "←"}
+_ARROW_INDEX = {label: index for index, label in enumerate(_ARROW_LABELS)}
 
 _IDIOM_SOURCE = Path(__file__).resolve().parents[3] / "doc" / "小学成语.md"
 _IDIOM_LINE_RE = re.compile(r"^\d+\.(\S{4})[:：]")
@@ -691,20 +755,47 @@ def build_knowledge_question(
 
 
 def build_direction_question(rng: Random, difficulty: DifficultyConfig) -> QuestionPrompt:
-    sequence_length = 2 if difficulty.level_id == "easy" else 3 if difficulty.level_id == "medium" else 4
-    steps = [rng.choice(_ARROW_LABELS) for _ in range(sequence_length)]
-    correct_answer = steps[-1]
-    display = " ".join(_ARROW_TO_GLYPH[step] for step in steps[:-1])
+    rule_id = rng.choice(("alternate", "rotate_cw", "rotate_ccw", "opposite"))
+    shown_length = 3 if difficulty.level_id == "easy" else 4 if difficulty.level_id == "medium" else 5
+
+    if rule_id == "alternate":
+        first = rng.choice(_ARROW_LABELS)
+        second_candidates = [label for label in _ARROW_LABELS if label != first]
+        second = rng.choice(second_candidates)
+        shown_steps = [first if index % 2 == 0 else second for index in range(shown_length)]
+        correct_answer = second if shown_length % 2 == 1 else first
+        rule_text = "按“两个方向交替”规律"
+    elif rule_id == "rotate_cw":
+        start = rng.choice(_ARROW_LABELS)
+        start_index = _ARROW_INDEX[start]
+        shown_steps = [_ARROW_LABELS[(start_index + index) % 4] for index in range(shown_length)]
+        correct_answer = _ARROW_LABELS[(start_index + shown_length) % 4]
+        rule_text = "每一步顺时针转 90°"
+    elif rule_id == "rotate_ccw":
+        start = rng.choice(_ARROW_LABELS)
+        start_index = _ARROW_INDEX[start]
+        shown_steps = [_ARROW_LABELS[(start_index - index) % 4] for index in range(shown_length)]
+        correct_answer = _ARROW_LABELS[(start_index - shown_length) % 4]
+        rule_text = "每一步逆时针转 90°"
+    else:
+        start = rng.choice(_ARROW_LABELS)
+        start_index = _ARROW_INDEX[start]
+        shown_steps = [_ARROW_LABELS[(start_index + index * 2) % 4] for index in range(shown_length)]
+        correct_answer = _ARROW_LABELS[(start_index + shown_length * 2) % 4]
+        rule_text = "每一步转到相反方向"
+
+    display = " ".join(_ARROW_TO_GLYPH[step] for step in shown_steps)
     choices = list(_ARROW_LABELS)
     rng.shuffle(choices)
     return QuestionPrompt(
-        question_id=f"direction-{'-'.join(steps)}",
+        question_id=f"direction-{rule_id}-{'-'.join(shown_steps)}",
         question_type="direction",
-        prompt_text=f"观察方向序列：{display}，下一步应该选哪一个方向？",
+        prompt_text=f"观察方向序列：{display}。{rule_text}，下一步应该选哪一个方向？",
         choices=tuple(choices),
         correct_answer=correct_answer,
         input_mode="choice",
-        hint_text="根据前面的方向规律选择下一步。",
+        hint_text="先找到方向变化规律，再选择下一步。",
+        metadata={"rule": rule_id, "shown": "".join(shown_steps), "length": shown_length},
     )
 
 
