@@ -14,6 +14,7 @@ class RegistryTests(unittest.TestCase):
                 "letters",
                 "shapes",
                 "matching",
+                "minesweeper",
                 "othello",
                 "pick-cards",
                 "key-sprout",
