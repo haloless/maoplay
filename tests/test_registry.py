@@ -14,6 +14,7 @@ class RegistryTests(unittest.TestCase):
                 "letters",
                 "shapes",
                 "matching",
+                "othello",
                 "pick-cards",
                 "key-sprout",
                 "hanzi_pinyin_path",
