@@ -141,6 +141,17 @@ class MinesweeperSceneTests(unittest.TestCase):
         scene.handle_event(pygame.event.Event(pygame.KEYDOWN, {"key": pygame.K_o}), runtime)
         self.assertEqual(scene.active_tool, "open")
 
+    def test_tab_shortcut_toggles_open_and_flag_tools(self) -> None:
+        runtime = self._runtime()
+        scene = MinesweeperScene()
+        scene._start_game()
+
+        scene.handle_event(pygame.event.Event(pygame.KEYDOWN, {"key": pygame.K_TAB}), runtime)
+        self.assertEqual(scene.active_tool, "flag")
+
+        scene.handle_event(pygame.event.Event(pygame.KEYDOWN, {"key": pygame.K_TAB}), runtime)
+        self.assertEqual(scene.active_tool, "open")
+
     def _state(
         self,
         rows: int,

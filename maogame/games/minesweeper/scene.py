@@ -95,6 +95,10 @@ class MinesweeperScene(Scene):
             return SceneTransition(next_scene=runtime.launcher_scene())
 
         if event.type == pygame.KEYDOWN and self.view == "playing":
+            if event.key == pygame.K_TAB:
+                tool_id = "flag" if self.active_tool == "open" else "open"
+                self._select_tool(tool_id)
+                return None
             if event.key in (pygame.K_o, pygame.K_1):
                 self._select_tool("open")
                 return None
@@ -200,9 +204,9 @@ class MinesweeperScene(Scene):
     def _select_tool(self, tool_id: str) -> None:
         self.active_tool = tool_id
         if tool_id == "flag":
-            self.status_message = "Flag tool selected. Shortcut: F or 2."
+            self.status_message = "Flag tool selected. Shortcut: F, 2, or Tab."
         else:
-            self.status_message = "Open tool selected. Shortcut: O or 1."
+            self.status_message = "Open tool selected. Shortcut: O, 1, or Tab."
         self._apply_cursor_for_view()
 
     def _selected_difficulty(self):
@@ -399,7 +403,7 @@ class MinesweeperScene(Scene):
             self._draw_button(surface, button.rect, hovered, selected)
             self._blit_center(surface, body_font, button.label, button.rect.center, (36, 70, 46))
 
-        self._blit_center(surface, small_font, "Left click uses the selected tool. Right click also toggles flags.", (width // 2, 616), (58, 88, 64))
+        self._blit_center(surface, small_font, "Tab switches tools. Left click uses the selected tool; right click toggles flags.", (width // 2, 616), (58, 88, 64))
 
     def _render_result_overlay(self, surface: pygame.Surface, runtime: Runtime) -> None:
         width = runtime.config.window_width
